@@ -159,7 +159,11 @@ export default async function routesAdmin(app: FastifyInstance) {
       const jeton = nouveauJeton();
       await db.query('INSERT INTO reinitialisations (jeton_hash, utilisateur_id, cree_par, expire_le) VALUES (?, ?, ?, NOW() + INTERVAL 1 HOUR)', [empreinteJeton(jeton), u.id, u.id]);
       await journaliser(u.id, 'mot_de_passe_oublie', u.email, null, ip);
-      await envoyerMail(u.email, tr('mail.choose_a_new_password'), tr('mail.forgot_password_body', u.nom, `${config.urlPublique}/reset-password#${jeton}`), u.langue);
+      await envoyerMail(u.email, tr('mail.choose_a_new_password'), {
+        titre: tr('mail.forgot_title'), corps: [tr('mail.hello_x', u.nom), tr('mail.forgot_body')],
+        bouton: { texte: tr('mail.forgot_button'), lien: `${config.urlPublique}/reset-password#${jeton}` },
+        notes: [tr('mail.forgot_validity'), tr('mail.forgot_not_you')], pied: `Hostrae · ${config.urlPublique}`
+      }, u.langue);
     })().catch((e) => req.log.warn({ erreur: (e as Error).message }, 'forgotten password'));
     return { ok: true };
   });

@@ -1,3 +1,5 @@
+import { envoyerInvitation, renvoyerInvitation } from '../invitations.js';
+import { reglageMail } from '../mail.js';
 import { cartesDe, COULEURS, memoireEspace, visitesComptees } from '../cartes.js';
 import { tr, libelleSource } from '../langue.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -101,13 +103,13 @@ export default async function routesEspaces(app: FastifyInstance) {
       `SELECT u.id, u.nom, u.email, GROUP_CONCAT(m.site_id) AS sites FROM site_membres m JOIN sites s ON s.id = m.site_id JOIN utilisateurs u ON u.id = m.utilisateur_id
         WHERE s.espace_id = ? GROUP BY u.id, u.nom, u.email ORDER BY u.nom`, [ok.e.id]);
     const [li] = await db.query(
-      `SELECT i.id, i.email, i.expire_le, GROUP_CONCAT(x.site_id) AS sites FROM invitations i LEFT JOIN invitation_sites x ON x.invitation_id = i.id
-        WHERE i.espace_id = ? AND i.utilisee_le IS NULL AND i.expire_le > NOW() GROUP BY i.id, i.email, i.expire_le ORDER BY i.id`, [ok.e.id]);
+      `SELECT i.id, i.email, i.expire_le, i.envoye_le, i.erreur_envoi IS NOT NULL AS envoi_echoue, GROUP_CONCAT(x.site_id) AS sites FROM invitations i LEFT JOIN invitation_sites x ON x.invitation_id = i.id
+        WHERE i.espace_id = ? AND i.utilisee_le IS NULL AND i.expire_le > NOW() - INTERVAL 30 DAY GROUP BY i.id, i.email, i.expire_le, i.envoye_le, i.erreur_envoi ORDER BY i.id`, [ok.e.id]);
     const avecSites = (l: unknown) => (l as { sites: string | null }[]).map((x) => ({ ...x, sites: (x.sites ?? '').split(',').filter(Boolean).map(Number) }));
     const membres = avecSites(lm); const invitations = avecSites(li);
     const [p] = await db.query('SELECT nom, email FROM utilisateurs WHERE id = ?', [ok.e.proprietaire_id]);
     const cartes = await cartesDe(req.utilisateur!.id, (sites as { id: number }[]).map((s) => s.id));
-    return { espace: ok.e, acces: ok.a, proprietaire: (p as unknown[])[0], sites: (sites as { id: number }[]).map((s) => ({ ...s, carte: cartes.get(s.id) })), comptage: visitesComptees(), utilisation: { memoire: await memoireEspace(ok.e.id) }, membres, invitations, domaine: config.domaineSites, disque: await disqueEspace(ok.e.id, ok.e.disque_go) };
+    return { espace: ok.e, acces: ok.a, proprietaire: (p as unknown[])[0], sites: (sites as { id: number }[]).map((s) => ({ ...s, carte: cartes.get(s.id) })), comptage: visitesComptees(), utilisation: { memoire: await memoireEspace(ok.e.id) }, membres, invitations, mail: (await reglageMail()).actif, domaine: config.domaineSites, disque: await disqueEspace(ok.e.id, ok.e.disque_go) };
   });
 
   app.patch('/api/spaces/:id', {
@@ -240,7 +242,18 @@ export default async function routesEspaces(app: FastifyInstance) {
     );
     await db.query('INSERT INTO invitation_sites (invitation_id, site_id) VALUES ?', [sites.map((x) => [(ri as { insertId: number }).insertId, x])]);
     await journaliser(req.utilisateur!.id, 'collaborateur_invite', email, tr('space.x_s_space_x_site_s', ok.e.proprietaire, sites.length), req.ip);
-    return reply.code(201).send({ ajoute: false, lien: `${config.urlPublique}/invitation#${jeton}`, expire_le: expire });
+    return reply.code(201).send({ ajoute: false, email, lien: `${config.urlPublique}/invitation#${jeton}`, expire_le: expire, ...(await envoyerInvitation(req, (ri as { insertId: number }).insertId, jeton)) });
+  });
+
+  app.post('/api/spaces/:id/invitations/:invitation/resend', {
+    preHandler: connecte, config: { rateLimit: { max: 30, timeWindow: '15 minutes' } },
+    schema: { params: { type: 'object', required: ['id', 'invitation'], properties: { id, invitation: id } } }
+  }, async (req, reply) => {
+    const ok = await espaceAutorise(req, reply, ['admin', 'proprietaire']);
+    if (!ok) return;
+    const r = await renvoyerInvitation(req, (req.params as { invitation: number }).invitation, ok.e.id);
+    if (r.code === 200) await journaliser(req.utilisateur!.id, 'invitation_renvoyee', String(r.corps.email), tr('space.x_s_space_2', ok.e.proprietaire), req.ip);
+    return reply.code(r.code).send(r.corps);
   });
 
   // Change la liste des sites d'un collaborateur.

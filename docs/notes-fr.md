@@ -471,3 +471,12 @@ construction et de l'administration.
 - 028.1 (`src/porte.ts`) : les sites sortent avec l'adresse de Runtime, que le pare-feu laisse joindre Core pour l'agent. Trouvé par l'épreuve d'isolation :
   un site atteignait la page de connexion sans passer par le reverse proxy. Core apprend l'adresse qui se sert du jeton de l'agent et n'y sert plus que
   `/api/agent/*` (jeton exigé), `/api/preview/check` et `/health`. L'épreuve vérifie maintenant ces réponses (port en dernier dans `cibles.json`).
+
+## Invitations par e-mail (livraison 029)
+
+- `src/invitations.ts` : l'invitation part par e-mail si l'envoi est réglé ; le lien reste montré une fois à qui invite. « Renvoyer » (en attente ou
+  expirée) crée un nouveau lien de 7 jours et annule l'ancien, car seule l'empreinte est en base. Deux minutes au moins entre deux envois.
+- Freins, en mémoire : 5 messages par adresse et par jour, 20 par utilisateur (administrateurs exceptés). Un nom de compte qui contient une adresse
+  web n'est pas repris dans le message : l'e-mail du compte le remplace. Le détail d'un échec n'est montré qu'à l'administration.
+- `src/gabarit.ts` : tous les e-mails partent en HTML et en texte simple, sans image distante (rien à débloquer, aucune ouverture suivie).
+- 029.1 : miniature des liens dans les messageries (balises `og:`, `web/partage.png`), avec un texte propre aux invitations et aux mots de passe oubliés.

@@ -86,7 +86,9 @@ export default async function routesSupervision(app: FastifyInstance) {
   });
   app.post('/api/admin/mail/test', { preHandler: SUPER, config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } }, async (req, reply) => {
     try {
-      await envoyerMail(req.utilisateur!.email, tr('monitoring.hostrae_test_message'), tr('monitoring.hello_x_hostraes_email_sending_works_alerts', req.utilisateur!.nom, config.urlPublique), req.utilisateur!.langue);
+      await envoyerMail(req.utilisateur!.email, tr('monitoring.hostrae_test_message'), {
+        titre: tr('mail.test_title'), corps: [tr('mail.hello_x', req.utilisateur!.nom), tr('mail.test_body')], bouton: { texte: tr('mail.open_hostrae'), lien: config.urlPublique }, pied: `Hostrae · ${config.urlPublique}`
+      }, req.utilisateur!.langue);
       return { ok: true, a: req.utilisateur!.email };
     } catch (e) { return reply.code(502).send({ erreur: (e as Error).message }); }
   });

@@ -1,6 +1,6 @@
 import { entreeRefusee } from './porte.js';
 import { menageVisites } from './cartes.js';
-import { langue, langueConnue, langueDe, traduire, tr } from './langue.js';
+import { dansLangue, langue, langueConnue, langueDe, traduire, tr } from './langue.js';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -153,11 +153,23 @@ async function demarrer(): Promise<void> {
     if (/\bgzip\b/.test(accepte)) return reply.header('Content-Encoding', 'gzip').send(l.gz);
     return reply.send(l.script);
   });
+  // Miniature des liens collés dans une messagerie (WhatsApp, Signal…). Le code secret d'une invitation est après le « # » : il n'est jamais
+  // envoyé au serveur, donc la miniature reste la même pour toutes.
+  const partage = (req: FastifyRequest, code: string): { titre: string; balises: string } => {
+    const chemin = ['/invitation', '/reset-password'].find((x) => x === req.url.split(/[?#]/)[0]) ?? '/';
+    const [cleTitre, cleTexte] = chemin === '/invitation' ? [tr('link.invitation_title'), tr('link.invitation_text')]
+      : chemin === '/reset-password' ? [tr('link.password_title'), tr('link.password_text')] : [tr('link.home_title'), tr('link.home_text')];
+    const sur = (x: string) => x.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const titre = sur(dansLangue(cleTitre!, code)); const texte = sur(dansLangue(cleTexte!, code));
+    const b = (nom: string, v: string) => `<meta property="og:${nom}" content="${v}">`;
+    return { titre, balises: [b('type', 'website'), b('site_name', 'Hostrae'), b('title', titre), b('description', texte), b('url', sur(config.urlPublique + chemin)),
+      b('image', sur(`${config.urlPublique}/partage.png`)), b('image:type', 'image/png'), b('image:width', '1200'), b('image:height', '630'), `<meta name="description" content="${texte}">`, '<meta name="twitter:card" content="summary_large_image">'].join('\n') };
+  };
   const envoyerPage = (req: FastifyRequest, reply: FastifyReply) => {
     const l = langue(langueDe(req));
-    const nonce = randomBytes(16).toString('base64');
+    const nonce = randomBytes(16).toString('base64'); const p = partage(req, l.code);
     reply.header('Content-Security-Policy', politique(nonce));
-    return reply.type('text/html; charset=utf-8').send(page.replace('__NONCE__', nonce).replace('__DOMAINE__', config.domaineSites).replace('__SOURCE__', config.source).replace('__CODE__', l.code).replace('__LANGUE__', `/lang-${l.code}.js?v=${l.version}`).replace('__CHARGEMENT__', l.textes['ui.loading'] ?? '…'));
+    return reply.type('text/html; charset=utf-8').send(page.replace('__TITRE__', () => p.titre).replace('__PARTAGE__', () => p.balises).replace('__NONCE__', nonce).replace('__DOMAINE__', config.domaineSites).replace('__SOURCE__', config.source).replace('__CODE__', l.code).replace('__LANGUE__', `/lang-${l.code}.js?v=${l.version}`).replace('__CHARGEMENT__', l.textes['ui.loading'] ?? '…'));
   };
   await app.register(fastifyStatic, { root: path.resolve(process.cwd(), 'web'), index: false, preCompressed: true });
   app.get('/', (req, reply) => envoyerPage(req, reply));

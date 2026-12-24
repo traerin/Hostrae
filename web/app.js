@@ -491,8 +491,9 @@ const sitesCoches = (f) => {
   return l;
 };
 
+let invitationRecente = null; // gardée le temps de réafficher la page : son lien n'est donné qu'une fois
 function blocCollaborateurs(d) {
-  const e = d.espace;
+  const e = d.espace; const recente = invitationRecente?.espace === e.id ? invitationRecente.r : null; invitationRecente = null;
   const noms = (ids) => d.sites.filter((x) => ids.includes(x.id)).map((x) => x.nom).join(', ') || '—';
   const agir = async (fn) => { try { await fn(); } catch (x) { notifier(x.message, true); } routeur(); };
   const modifier = (m) => {
@@ -508,20 +509,25 @@ function blocCollaborateurs(d) {
         h('button', { type: 'button', class: 'danger', onclick: async () => {
           if (await confirmer(tr('share.remove_x', m.nom), tr('share.this_person_will_no_longer_have_access', noms(m.sites)), tr('share.remove'))) agir(() => api('DELETE', `/api/spaces/${e.id}/members/${m.id}`));
         } }, tr('share.remove')))))),
-    ...d.invitations.map((i) => h('tr', {}, h('td', {}, i.email, h('br'), h('span', { class: 'doux petit' }, tr('share.invitation_pending_until_x', date(i.expire_le)))), h('td', {}, noms(i.sites)),
-      h('td', {}, h('div', { class: 'actions' }, h('button', { type: 'button', class: 'danger', onclick: async () => {
+    ...d.invitations.map((i) => h('tr', {}, h('td', {}, i.email, h('br'), h('span', { class: 'doux petit' }, new Date(i.expire_le) < new Date() ? tr('share.invitation_expired') : tr('share.invitation_pending_until_x', date(i.expire_le))),
+      (i.envoye_le || !!i.envoi_echoue) && h('br'), (i.envoye_le || !!i.envoi_echoue) && h('span', { class: 'doux petit' }, i.envoye_le ? tr('invitations.emailed_on_x', date(i.envoye_le)) : tr('invitations.email_not_sent'))), h('td', {}, noms(i.sites)),
+      h('td', {}, h('div', { class: 'actions' }, h('button', { type: 'button', onclick: async (ev) => {
+        ev.currentTarget.disabled = true;
+        try { invitationRecente = { espace: e.id, r: await api('POST', `/api/spaces/${e.id}/invitations/${i.id}/resend`) }; } catch (x) { notifier(x.message, true); }
+        routeur();
+      } }, d.mail ? tr('invitations.resend') : tr('invitations.new_link')), h('button', { type: 'button', class: 'danger', onclick: async () => {
         if (await confirmer(tr('share.cancel_the_invitation_for_x', i.email), tr('share.the_link_you_sent_will_stop_working'), tr('share.cancel_the_invitation'))) agir(() => api('DELETE', `/api/spaces/${e.id}/invitations/${i.id}`));
       } }, tr('share.cancel'))))))];
-  const resultat = h('div');
   return h('section', {}, h('h2', {}, tr('share.collaborators')),
     h('p', { class: 'doux' }, tr('share.they_can_edit_and_publish_the_sites')),
+    recente && carteInvitation(recente),
     lignes.length ? h('div', { class: 'tableau' }, h('table', {}, h('thead', {}, h('tr', {}, [tr('share.person'), tr('share.sites'), ''].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, lignes))) : h('p', {}, tr('share.no_collaborators')),
     d.sites.length ? h('details', { class: 'carte repli' }, h('summary', {}, tr('share.add_a_collaborator')),
       formulaire([champ(tr('auth.email'), { name: 'email', type: 'email', required: true }), choixSites(d.sites, d.domaine, d.sites.length === 1 ? [d.sites[0].id] : [])], tr('share.add'), async (f) => {
         const r = await api('POST', `/api/spaces/${e.id}/members`, { email: f.get('email'), sites: sitesCoches(f) });
         if (r.ajoute) { notifier(tr('share.collaborator_added')); routeur(); return; }
-        resultat.replaceChildren(h('p', { class: 'succes' }, tr('share.this_person_doesnt_have_an_account_yet')), h('p', { class: 'lien' }, r.lien));
-      }), resultat) : h('p', { class: 'doux' }, tr('share.create_a_site_first_a_collaborator_is')));
+        invitationRecente = { espace: e.id, r }; routeur();
+      })) : h('p', { class: 'doux' }, tr('share.create_a_site_first_a_collaborator_is')));
 }
 
 // ---------- Sauvegardes (livraison 018) ----------
@@ -2274,31 +2280,47 @@ async function blocImportVariables(d) {
   return [trouves, manuel];
 }
 
+// Résultat d'une invitation créée ou renvoyée : ce qu'est devenu l'e-mail, et toujours le lien à copier (montré une seule fois).
+function carteInvitation(r) {
+  const copier = h('button', { type: 'button', onclick: async () => { await navigator.clipboard.writeText(r.lien); copier.textContent = tr('git.copied'); } }, tr('invitations.copy_the_link'));
+  const parti = r.envoi === 'envoye';
+  return h('div', { class: 'carte' },
+    h('p', { class: parti || r.envoi === 'non_regle' ? 'succes' : 'erreur', role: 'status' }, parti ? tr('invitations.sent_to_x', r.email) : r.envoi === 'echec' ? tr('invitations.email_not_sent_to_x', r.email)
+      : r.envoi === 'limite' ? tr('invitations.too_many_emails_today') : tr('invitations.link_ready_for_x', r.email)),
+    r.erreur_envoi && h('p', { class: 'doux petit' }, r.erreur_envoi),
+    h('p', {}, parti ? tr('invitations.if_it_doesnt_arrive_send_this_link') : tr('invitations.send_this_link_to_the_person_it')),
+    h('p', { class: 'lien' }, r.lien), h('div', { class: 'actions' }, copier),
+    h('p', { class: 'doux petit' }, tr('invitations.valid_until_x', date(r.expire_le))));
+}
 async function pageInvitations() {
-  const resultat = h('div');
+  const resultat = h('div', { class: 'resultat-invitation' });
   const form = formulaire(h('div', { class: 'ligne' },
     champ(tr('invitations.persons_email'), { name: 'email', type: 'email', required: true }),
     h('label', {}, tr('invitations.role'), h('select', { name: 'role' }, ['utilisateur', 'collaborateur', 'admin'].map((r) => h('option', { value: r }, ROLES[r]))))
   ), tr('invitations.create_the_invitation'), async (d) => {
     const r = await api('POST', '/api/invitations', { email: d.get('email'), role: d.get('role') });
-    const copier = h('button', { type: 'button', onclick: async () => { await navigator.clipboard.writeText(r.lien); copier.textContent = tr('git.copied'); } }, tr('invitations.copy_the_link'));
-    resultat.replaceChildren(h('div', { class: 'carte' },
-      h('p', { class: 'succes' }, tr('invitations.invitation_created_for_x_x_valid_until', r.email, ROLES[r.role], date(r.expire_le))),
-      h('p', {}, tr('invitations.send_this_link_to_the_person_it')), h('p', { class: 'lien' }, r.lien), copier));
+    resultat.replaceChildren(carteInvitation(r));
     f2.reset(); charger();
   });
   const f2 = form;
   const liste = h('div');
   async function charger() {
-    const { invitations } = await api('GET', '/api/invitations');
+    const { invitations, mail } = await api('GET', '/api/invitations');
     if (!invitations.length) { liste.replaceChildren(h('p', { class: 'doux' }, tr('invitations.no_invitations'))); return; }
-    liste.replaceChildren(h('div', { class: 'tableau' }, h('table', {},
+    liste.replaceChildren(h('div', { class: 'tableau' }, h('table', { class: 'table-invitations' },
       h('thead', {}, h('tr', {}, [tr('auth.email'), tr('invitations.role'), tr('invitations.created_by'), tr('invitations.expires'), tr('share.status'), ''].map((t) => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, invitations.map((i) => {
         const expiree = !i.utilisee_le && new Date(i.expire_le) < new Date();
-        return h('tr', {}, h('td', {}, i.email), h('td', {}, ROLES[i.role]), h('td', {}, i.cree_par || ''), h('td', {}, date(i.expire_le)),
-          h('td', {}, h('span', { class: 'pastille' }, i.utilisee_le ? tr('invitations.used') : expiree ? tr('invitations.expired') : tr('ui.waiting'))),
-          h('td', {}, !i.utilisee_le && h('button', { type: 'button', class: 'danger', onclick: async () => { await api('DELETE', `/api/invitations/${i.id}`).catch((e) => alert(e.message)); charger(); } }, tr('share.cancel'))));
+        return h('tr', {}, h('td', {}, i.email), h('td', {}, ROLES[i.role]), h('td', {}, i.cree_par || ''), h('td', { 'data-titre': tr('invitations.expires') }, date(i.expire_le)),
+          h('td', {}, h('span', { class: 'pastille' }, i.utilisee_le ? tr('invitations.used') : expiree ? tr('invitations.expired') : tr('ui.waiting')),
+            !i.utilisee_le && (i.envoye_le || i.erreur_envoi) && h('p', { class: 'doux petit' }, i.envoye_le ? tr('invitations.emailed_on_x', date(i.envoye_le)) : tr('invitations.email_not_sent'))),
+          h('td', {}, !i.utilisee_le && h('div', { class: 'actions' },
+            h('button', { type: 'button', onclick: async (ev) => {
+              ev.currentTarget.disabled = true;
+              try { const r = await api('POST', `/api/invitations/${i.id}/resend`); resultat.replaceChildren(carteInvitation(r)); resultat.scrollIntoView({ block: 'nearest' }); } catch (e) { notifier(e.message, true); }
+              charger();
+            } }, mail ? tr('invitations.resend') : tr('invitations.new_link')),
+            h('button', { type: 'button', class: 'danger', onclick: async () => { await api('DELETE', `/api/invitations/${i.id}`).catch((e) => notifier(e.message, true)); charger(); } }, tr('share.cancel')))));
       })))));
   }
   await charger();
@@ -2734,7 +2756,7 @@ const ACTIONS = {
   site_limite: tr('protection.visitor_limit'), site_arrete: tr('site.site_stopped'), site_demarre: tr('site.site_started'), site_suspendu: tr('suspension.site_suspended'), site_reactive: tr('suspension.suspension_lifted'), site_renomme: tr('ui.site_renamed'), site_alias_libere: tr('site.old_address_released'),
   site_bdd: tr('space.database'), site_dossiers: tr('folders.kept_folders'), site_variables: tr('ui.variables'),
   connexion: tr('auth.sign_in'), connexion_refusee: tr('ui.sign_in_refused'), super_admin_cree: tr('ui.super_administrator_created'),
-  invitation_creee: tr('ui.invitation_created'), invitation_annulee: tr('ui.invitation_cancelled'), invitation_acceptee: tr('ui.account_created'),
+  invitation_creee: tr('ui.invitation_created'), invitation_renvoyee: tr('ui.invitation_resent'), invitation_annulee: tr('ui.invitation_cancelled'), invitation_acceptee: tr('ui.account_created'),
   utilisateur_modifie: tr('ui.account_updated'), utilisateur_supprime: tr('ui.account_deleted'), sessions_fermees: tr('admin.sessions_closed'),
   mot_de_passe_change: tr('ui.password_changed'), reinitialisation_creee: tr('admin.new_password_link'), mot_de_passe_reinitialise: tr('ui.password_reset'),
   espace_modifie: tr('ui.space_updated'), reglages_modifies: tr('ui.settings_updated'), domaine_change: tr('settings.domain_changed'), nom_reserve_ajoute: tr('ui.name_reserved'), nom_reserve_retire: tr('ui.name_released'),

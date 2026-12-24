@@ -152,10 +152,13 @@ async function prevenir(log: { warn: (o: object, m: string) => void }): Promise<
     if (!siennes.length) continue;
     const debut = siennes.filter((a) => !a.fini); const fin = siennes.filter((a) => a.fini);
     const lien = (a: AlerteMail) => (a.site_id ? `${config.urlPublique}/#/site/${a.site_id}` : x.role === 'super_admin' ? `${config.urlPublique}/#/admin/monitoring` : config.urlPublique);
-    const bloc = (a: AlerteMail) => `- ${a.titre}\n${a.detail ? `  ${a.detail}\n` : ''}  ${lien(a)}\n`;
-    const texte = tr('monitoring.x_x_hostrae_to_stop_receiving_these', debut.length ? `${debut.length > 1 ? tr('monitoring.problems_detected') : tr('monitoring.problem_detected')}\n\n${debut.map(bloc).join('\n')}\n` : '', fin.length ? tr('monitoring.back_to_normal_x', fin.map((a) => tr('monitoring.x_resolved', a.titre)).join('')) : '', config.urlPublique);
     const sujet = siennes.length > 1 ? tr('monitoring.hostrae_x_alerts', siennes.length) : fin.length ? tr('monitoring.resolved_x', fin[0].titre) : tr('monitoring.alert_x', debut[0].titre);
-    try { await envoyerMail(x.email, sujet, texte, x.langue); for (const a of siennes) dejaEnvoyes.add(`${a.id}:${a.fini}:${x.id}`); }
+    const message = {
+      titre: !debut.length ? tr('mail.back_to_normal') : debut.length > 1 ? tr('mail.problems_detected') : tr('mail.problem_detected'), corps: [],
+      points: [...debut.map((a) => ({ titre: a.titre, detail: a.detail, lien: lien(a) })), ...fin.map((a) => ({ titre: tr('mail.x_resolved', a.titre), lien: lien(a), bon: true }))],
+      pied: tr('mail.stop_receiving', `${config.urlPublique}/#/account`)
+    };
+    try { await envoyerMail(x.email, sujet, message, x.langue); for (const a of siennes) dejaEnvoyes.add(`${a.id}:${a.fini}:${x.id}`); }
     catch (e) {
       log.warn({ erreur: dansLangue((e as Error).message, 'en') }, 'alert not sent');
       if ((e as { adresse?: boolean }).adresse) continue; // adresse refusée : inutile d'insister, les autres sont prévenus

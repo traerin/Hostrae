@@ -1,6 +1,7 @@
 // Envoi d'e-mails par un compte SMTP existant (livraison 019). Réglé par le super administrateur ; le mot de passe est chiffré
 // comme les variables des sites et n'est jamais renvoyé au navigateur. Toujours chiffré en transit (TLS exigé).
-import { dansLangue, LANGUE_DEFAUT, tr } from './langue.js';
+import { LANGUE_DEFAUT, langueConnue, tr, traduire } from './langue.js';
+import { enHtml, enTexte, type Message } from './gabarit.js';
 import nodemailer from 'nodemailer';
 import { db } from './db.js';
 import { chiffrer, dechiffrer } from './secrets.js';
@@ -36,9 +37,10 @@ function expliquer(e: unknown): string {
   return (x.message ?? tr('mail.sending_failed')).slice(0, 250);
 }
 
-// Envoie un message en texte simple. Erreur en clair si l'envoi échoue.
-export async function envoyerMail(a: string, sujetNeutre: string, texteNeutre: string, code?: string | null): Promise<void> {
-  const [sujet, texte] = [sujetNeutre, texteNeutre].map((x) => dansLangue(x, code || LANGUE_DEFAUT)); // langue du destinataire
+// Envoie un message (HTML et texte simple). Erreur en clair si l'envoi échoue.
+export async function envoyerMail(a: string, sujetNeutre: string, neutre: Message, code?: string | null): Promise<void> {
+  const l = langueConnue(code) ? code : LANGUE_DEFAUT; // langue du destinataire
+  const sujet = traduire(sujetNeutre, l).replace(/\s+/g, ' ').slice(0, 200); const message = traduire(neutre, l);
   const r = await lus();
   if (!r.hote || !r.expediteur) throw new Error(tr('mail.email_sending_isnt_set_up'));
   if (r.utilisateur && !r.mot_de_passe) { const m = tr('mail.enter_the_password_again_it_is_erased'); await poser('erreur', m); throw new Error(m); }
@@ -49,7 +51,7 @@ export async function envoyerMail(a: string, sujetNeutre: string, texteNeutre: s
     connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000, disableFileAccess: true, disableUrlAccess: true
   });
   try {
-    await transport.sendMail({ from: { name: 'Hostrae', address: r.expediteur }, to: { name: '', address: a }, subject: sujet, text: texte });
+    await transport.sendMail({ from: { name: 'Hostrae', address: r.expediteur }, to: { name: '', address: a }, subject: sujet, text: enTexte(message), html: enHtml(message, l) });
     if (r.erreur) await poser('erreur', '');
   } catch (e) {
     const m = expliquer(e);

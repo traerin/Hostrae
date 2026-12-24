@@ -6,13 +6,14 @@ import {
 } from '../auth.js';
 import { journaliser } from '../journal.js';
 import { config } from '../config.js';
+import { DUREE_INVITATION_MS, envoyerInvitation, renvoyerInvitation } from '../invitations.js';
+import { reglageMail } from '../mail.js';
 import { creerEspaceSiBesoin } from '../espaces.js';
 
 const ADMINS = roles('super_admin', 'admin');
-const DUREE_INVITATION_MS = 7 * 24 * 3600 * 1000;
 
 export default async function routesInvitations(app: FastifyInstance) {
-  // Un administrateur invite une personne : le lien est à lui transmettre (il n'est montré qu'une fois).
+  // Un administrateur invite une personne : le lien lui est envoyé si l'envoi d'e-mails est réglé, et montré une fois.
   app.post('/api/invitations', {
     preHandler: ADMINS,
     schema: {
@@ -33,20 +34,31 @@ export default async function routesInvitations(app: FastifyInstance) {
 
     const jeton = nouveauJeton();
     const expire = new Date(Date.now() + DUREE_INVITATION_MS);
-    await db.query('INSERT INTO invitations (jeton_hash, email, role, cree_par, expire_le) VALUES (?, ?, ?, ?, ?)', [
+    // Une nouvelle invitation remplace celle en attente pour la même personne.
+    await db.query('DELETE FROM invitations WHERE email = ? AND espace_id IS NULL AND utilisee_le IS NULL', [email]);
+    const [ri] = await db.query('INSERT INTO invitations (jeton_hash, email, role, cree_par, expire_le) VALUES (?, ?, ?, ?, ?)', [
       empreinteJeton(jeton), email, role, moi.id, expire
     ]);
     await journaliser(moi.id, 'invitation_creee', email, role, req.ip);
-    return reply.code(201).send({ lien: `${config.urlPublique}/invitation#${jeton}`, email, role, expire_le: expire });
+    return reply.code(201).send({ lien: `${config.urlPublique}/invitation#${jeton}`, email, role, expire_le: expire, ...(await envoyerInvitation(req, (ri as { insertId: number }).insertId, jeton)) });
   });
 
   app.get('/api/invitations', { preHandler: ADMINS }, async () => {
     const [lignes] = await db.query(
-      `SELECT i.id, i.email, i.role, i.cree_le, i.expire_le, i.utilisee_le, u.email AS cree_par
+      `SELECT i.id, i.email, i.role, i.cree_le, i.expire_le, i.utilisee_le, i.envoye_le, i.erreur_envoi, u.email AS cree_par
          FROM invitations i LEFT JOIN utilisateurs u ON u.id = i.cree_par
         ORDER BY i.id DESC LIMIT 100`
     );
-    return { invitations: lignes };
+    return { invitations: lignes, mail: (await reglageMail()).actif };
+  });
+
+  app.post('/api/invitations/:id/resend', {
+    preHandler: ADMINS, config: { rateLimit: { max: 30, timeWindow: '15 minutes' } },
+    schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1 } } } }
+  }, async (req, reply) => {
+    const r = await renvoyerInvitation(req, (req.params as { id: number }).id, null);
+    if (r.code === 200) await journaliser(req.utilisateur!.id, 'invitation_renvoyee', String(r.corps.email), null, req.ip);
+    return reply.code(r.code).send(r.corps);
   });
 
   app.delete('/api/invitations/:id', {
