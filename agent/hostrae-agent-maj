@@ -1,0 +1,13 @@
+#!/bin/bash
+# Hostrae : met à jour l'agent de Runtime depuis Core (paquet de la version de Core en place).
+set -euo pipefail
+set -a; . /opt/hostrae/agent.env; set +a
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+curl -fsS -m 60 -H "Authorization: Bearer $AGENT_TOKEN" "$CORE_URL/api/agent/package" | tar -xz -C "$T"
+[ -f "$T/agent/agent.mjs" ] || { echo "Invalid package"; exit 1; }
+mkdir -p /opt/hostrae/agent /opt/hostrae/sites
+rm -rf /opt/hostrae/agent.new && cp -a "$T/agent" /opt/hostrae/agent.new
+install -m 755 /opt/hostrae/agent.new/hostrae-agent-maj /usr/local/sbin/hostrae-agent-maj
+rm -rf /opt/hostrae/agent && mv /opt/hostrae/agent.new /opt/hostrae/agent
+cd /opt/hostrae/agent && docker compose up -d --build 2>&1 | tail -2
+sleep 5; docker logs --tail 5 hostrae-agent

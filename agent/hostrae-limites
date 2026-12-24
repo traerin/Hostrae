@@ -1,0 +1,66 @@
+#!/bin/bash
+# Limite de requêtes par visiteur (022) et compteur de visites (024) : prépare Traefik. Ajoute à sa configuration un petit fichier
+# compose.override.yaml, à côté du sien (jamais modifié) : lecture des limites écrites par l'agent, et journal des requêtes reçues,
+# que l'agent lit puis efface toutes les 30 secondes. Traefik redémarre : quelques secondes de coupure. En cas d'échec, tout est
+# remis comme avant. À relancer après une livraison qui le demande : l'ancienne préparation est remplacée.
+set -euo pipefail
+T=${TRAEFIK:-traefik}; D=${TRAEFIK_DIR:-/opt/hostrae/traefik}; J=${TRAEFIK_LOG_DIR:-/opt/hostrae/traefik-journal}; MARQUE='# Hostrae : limite par visiteur'
+[ "$(id -u)" = 0 ] || { echo "Run it as root"; exit 1; }
+docker inspect "$T" >/dev/null 2>&1 || { echo "Container $T not found"; exit 1; }
+label() { docker inspect -f "{{index .Config.Labels \"com.docker.compose.$1\"}}" "$T"; }
+W=$(label project.working_dir); P=$(label project); S=$(label service)
+[ -n "$W" ] && [ -d "$W" ] || { echo "Traefik is not run by Docker Compose: set it up by hand (see the documentation)"; exit 1; }
+F=$W/compose.override.yaml; [ -f "$W/docker-compose.yml" ] && F=$W/docker-compose.override.yml
+nommes() { [ -f "$F" ] && head -1 "$F" | grep -qF "$MARQUE"; }
+sites() { docker ps --filter label=hostrae.site --format '{{.Names}}'; }
+reseaux() { docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$T"; }
+# Docker ne rebranche pas un conteneur recree sur les reseaux ajoutes a la main : ceux des sites sont remis ici. La liste est prise
+# une seule fois, au depart : apres un echec, le conteneur en panne n'en a plus qu'une partie.
+AVANT=$(reseaux)
+relancer() {
+  local n
+  (cd "$W" && docker compose -p "$P" up -d --no-deps "$S" 2>&1 | tail -2) || return 1
+  for n in $AVANT; do docker network connect "$n" "$T" 2>/dev/null || true; done
+  sleep 6
+  [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$T")" = "true 0" ] || return 1
+  if docker logs "$T" 2>&1 | grep -qiE 'command traefik error|failed to decode|error while building'; then docker logs --tail 5 "$T"; return 1; fi
+  for n in $AVANT; do docker network inspect "$n" >/dev/null 2>&1 || continue; reseaux | tr ' ' '\n' | grep -qxF -- "$n" || { echo "Missing network: $n"; return 1; }; done
+}
+case "${1:-}" in
+  enable|activer)
+    if [ -f "$F" ] && ! nommes; then echo "$F already exists and doesn't come from Hostrae: nothing was changed"; exit 1; fi
+    if docker inspect -f '{{json .Config.Cmd}}' "$T" | grep -qi 'providers.file.directory' && ! nommes; then echo "Traefik already reads a folder of files: nothing was changed"; exit 1; fi
+    mkdir -p "$D"; [ -f "$D/limites.yml" ] || echo '{}' > "$D/limites.yml"
+    mkdir -p "$J"; chmod 700 "$J"
+    AVANT_F=$(mktemp); if nommes; then cp -p "$F" "$AVANT_F"; else : > "$AVANT_F"; fi
+    # Options actuelles de Traefik, telles quelles (sans celles qu'une preparation precedente avait ajoutees), puis celles de Hostrae.
+    { echo "$MARQUE. To undo: bash /opt/hostrae/agent/hostrae-limites disable"
+      echo "services:"; echo "  $S:"; echo "    command:"
+      { docker inspect -f '{{range .Config.Cmd}}{{println .}}{{end}}' "$T" | sed '/^$/d' | if [ -s "$AVANT_F" ]; then grep -viE '^--(providers\.file\.|accesslog)'; else cat; fi
+        printf '%s\n' --providers.file.directory=/hostrae --providers.file.watch=true --accesslog=true --accesslog.format=json \
+          --accesslog.filepath=/journal/acces.log --accesslog.fields.defaultmode=drop --accesslog.fields.names.StartUTC=keep \
+          --accesslog.fields.names.ClientHost=keep --accesslog.fields.names.RouterName=keep --accesslog.fields.names.OriginStatus=keep \
+          --accesslog.fields.names.DownstreamStatus=keep --accesslog.fields.names.RequestMethod=keep --accesslog.fields.headers.defaultmode=drop \
+          --accesslog.fields.headers.names.User-Agent=keep --accesslog.fields.headers.names.Sec-Fetch-Dest=keep --accesslog.fields.headers.names.Sec-Purpose=keep
+      } | sed "s/'/''/g; s/\\$/\$\$/g; s/^/      - '/; s/\$/'/"
+      echo "    volumes:"; echo "      - $D:/hostrae:ro"; echo "      - $J:/journal"
+      echo "    logging:"; echo "      driver: json-file"; echo "      options: { max-size: 5m, max-file: '2' }"
+    } > "$F.neuf" && mv "$F.neuf" "$F"
+    if (cd "$W" && docker compose -p "$P" config -q) && relancer; then
+      rm -f "$AVANT_F"
+      echo "Visitor limit and visit counter ready ($(sites | wc -l) running site(s)). The agent uses them within a minute."
+      echo "To undo: bash $(readlink -f "$0") disable"
+    else
+      echo "FAILED: going back to the previous configuration"
+      if [ -s "$AVANT_F" ]; then cp -p "$AVANT_F" "$F"; else rm -f "$F"; fi; rm -f "$AVANT_F"
+      relancer && echo "Traefik works as before"; exit 1
+    fi;;
+  disable|retirer)
+    nommes || { echo "Nothing to remove"; exit 0; }
+    rm -f "$F"; relancer && rm -f "$J"/*.log && echo "Visitor limit and visit counter removed, Traefik works as before";;
+  status|etat)
+    nommes && echo "Set up: $F" || echo "Not set up"
+    nommes && { grep -q 'accesslog.filepath' "$F" && echo "Visit counter: yes" || echo "Visit counter: no (run it again with: enable)"; }
+    [ -f "$D/limites.yml" ] && echo "Limited sites: $(grep -c '"rateLimit"' "$D/limites.yml" || true)";;
+  *) echo "Usage: hostrae-limites enable | disable | status"; exit 1;;
+esac

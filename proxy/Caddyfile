@@ -1,0 +1,35 @@
+# Hostrae reverse proxy (optional): automatic HTTPS for Hostrae and every site, no DNS provider needed.
+# Enabled with COMPOSE_PROFILES=proxy in .env. Already have a reverse proxy? See docs/two-machines.md.
+{
+	{$CADDY_GLOBAL}
+	admin off
+	email {$ACME_EMAIL}
+	on_demand_tls {
+		ask http://{$HOSTRAE_API:api:3000}/api/proxy/certificate
+	}
+	servers {
+		# Only these proxies (Cloudflare, a load balancer...) are trusted to give the visitor's address.
+		trusted_proxies static {$UPSTREAM_PROXIES}
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+# Hostrae itself. The agent and certificate endpoints are never public.
+{$HOSTRAE_URL} {
+	@private path /api/agent/* /api/proxy/*
+	respond @private 404
+	reverse_proxy {$HOSTRAE_API:api:3000} {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# Hosted sites: the certificate is created at the first visit, only if the site exists.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy {$SITES_UPSTREAM} {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

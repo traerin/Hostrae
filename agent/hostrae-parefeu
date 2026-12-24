@@ -1,0 +1,61 @@
+#!/bin/bash
+# Pare-feu de Runtime (livraison 020.1) : un site ne peut pas s'adresser à Runtime lui-même (SSH…), ni envoyer d'e-mails en direct.
+# Ne regarde que ce qui arrive par les réseaux de Docker (docker0, br-…) : l'accès SSH par la carte réseau n'est pas concerné, ni les
+# visites des sites, ni leur accès à Internet, qui traversent Runtime sans s'adresser à lui.
+# « activer machine-unique » (install.sh, 025) : Core est sur la même machine et rien d'autre ne protège le réseau local. En plus, un site
+# ne peut joindre aucune adresse privée (réseau local, Core, service d'informations de l'hébergeur), et peut appeler les ports 80 et 443
+# de la machine : c'est l'adresse publique des sites, la sienne comprise.
+set -euo pipefail
+F=/etc/hostrae-parefeu.nft; U=/etc/systemd/system/hostrae-parefeu.service
+[ "$(id -u)" = 0 ] || { echo "Run it as root"; exit 1; }
+case "${1:-}" in
+  enable|activer)
+    command -v nft >/dev/null || { echo "nft not found: apt install nftables"; exit 1; }
+    WEB=''; LOCAL=''
+    if [[ "${2:-}" =~ ^(single-machine|machine-unique)$ ]]; then
+      WEB='tcp dport { 80, 443 } accept'
+      LOCAL='iifname "br-*" oifname != "br-*" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } counter drop
+    iifname "br-*" oifname != "br-*" ip6 daddr { fc00::/7, fe80::/10 } counter drop'
+    fi
+    cat > $F <<NFT
+table inet hostrae
+delete table inet hostrae
+table inet hostrae {
+  chain entree {
+    type filter hook input priority -10; policy accept;
+    iifname != "docker0" iifname != "br-*" accept
+    ct state established,related accept
+    $WEB
+    counter drop
+  }
+  chain passage {
+    type filter hook forward priority -10; policy accept;
+    ct state established,related accept
+    $LOCAL
+    iifname "docker0" tcp dport 25 counter reject with tcp reset
+    iifname "br-*" tcp dport 25 counter reject with tcp reset
+  }
+}
+NFT
+    nft -c -f $F
+    cat > $U <<UNIT
+[Unit]
+Description=Firewall for the sites hosted by Hostrae
+Before=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$(command -v nft) -f $F
+ExecStop=$(command -v nft) delete table inet hostrae
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload; systemctl enable hostrae-parefeu >/dev/null 2>&1; systemctl restart hostrae-parefeu
+    echo "Firewall on. To undo: bash $(readlink -f "$0") disable";;
+  disable|retirer)
+    systemctl disable --now hostrae-parefeu 2>/dev/null || true
+    nft delete table inet hostrae 2>/dev/null || true
+    rm -f $F $U; systemctl daemon-reload; echo "Firewall removed";;
+  status|etat) nft list table inet hostrae 2>/dev/null || echo "Firewall not set up";;
+  *) echo "Usage: hostrae-parefeu enable [single-machine] | disable | status"; exit 1;;
+esac

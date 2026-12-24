@@ -1,0 +1,46 @@
+-- Comptes, sessions, invitations et journal des actions.
+CREATE TABLE IF NOT EXISTS utilisateurs (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  email VARCHAR(190) NOT NULL UNIQUE,
+  nom VARCHAR(100) NOT NULL,
+  role ENUM('super_admin','admin','utilisateur','collaborateur') NOT NULL,
+  mot_de_passe VARCHAR(255) NOT NULL,
+  actif TINYINT(1) NOT NULL DEFAULT 1,
+  cree_le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modifie_le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sessions (
+  jeton_hash CHAR(64) PRIMARY KEY,
+  utilisateur_id INT UNSIGNED NOT NULL,
+  cree_le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expire_le DATETIME NOT NULL,
+  ip VARCHAR(64) NULL,
+  navigateur VARCHAR(255) NULL,
+  INDEX (utilisateur_id),
+  CONSTRAINT fk_sessions_utilisateur FOREIGN KEY (utilisateur_id) REFERENCES utilisateurs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS invitations (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  jeton_hash CHAR(64) NOT NULL UNIQUE,
+  email VARCHAR(190) NOT NULL,
+  role ENUM('admin','utilisateur','collaborateur') NOT NULL,
+  cree_par INT UNSIGNED NULL,
+  cree_le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expire_le DATETIME NOT NULL,
+  utilisee_le DATETIME NULL,
+  CONSTRAINT fk_invitations_auteur FOREIGN KEY (cree_par) REFERENCES utilisateurs(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS journal (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  acteur_id INT UNSIGNED NULL,
+  action VARCHAR(60) NOT NULL,
+  cible VARCHAR(190) NULL,
+  details VARCHAR(500) NULL,
+  ip VARCHAR(64) NULL,
+  INDEX (le),
+  INDEX (acteur_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

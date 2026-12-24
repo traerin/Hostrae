@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+*.log
+web/editeur.js
+web/editeur.js.gz
+web/editeur.js.br
+HOSTRAE-LIVRAISON

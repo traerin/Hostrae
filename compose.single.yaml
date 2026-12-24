@@ -1,0 +1,124 @@
+# Everything on one machine. install.sh enables it with COMPOSE_FILE=compose.yaml:compose.single.yaml in .env.
+# Fixed addresses: Core and Traefik trust exactly one address, the machine itself, to tell them who the visitor is.
+services:
+  api:
+    networks:
+      backend:
+        ipv4_address: ${SINGLE_NET:-10.214.0}.2
+
+  # Public entrance: HTTPS for Hostrae and every site. Directly on the machine's network, so that it sees the visitors'
+  # real addresses, IPv4 and IPv6.
+  web:
+    image: caddy:2-alpine
+    container_name: hostrae-web
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      HOSTRAE_URL: ${HOSTRAE_URL}
+      HOSTRAE_API: ${SINGLE_NET:-10.214.0}.2:3000
+      SITES_UPSTREAM: ${SINGLE_NET:-10.214.0}.3:80
+      ACME_EMAIL: ${ACME_EMAIL:-admin@${SITES_DOMAIN}}
+      UPSTREAM_PROXIES: ${UPSTREAM_PROXIES:-127.0.0.1/32}
+      CADDY_GLOBAL: ${CADDY_GLOBAL:-}
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA_DIR:-/opt/hostrae/data}/caddy:/data
+    depends_on:
+      - api
+      - traefik
+    logging: &logs
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
+
+  # Finds the sites among the containers, applies the per-visitor limit, logs requests for the visit counter.
+  traefik:
+    image: traefik:v3.6
+    container_name: hostrae-traefik
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.endpoint=tcp://docker-api:2375
+      - --providers.docker.exposedByDefault=false
+      - --providers.file.directory=/hostrae
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.forwardedHeaders.trustedIPs=${SINGLE_NET:-10.214.0}.1/32
+      - --global.checkNewVersion=false
+      - --global.sendAnonymousUsage=false
+      - --log.level=INFO
+      - --accesslog=true
+      - --accesslog.format=json
+      - --accesslog.filepath=/journal/acces.log
+      - --accesslog.fields.defaultmode=drop
+      - --accesslog.fields.names.StartUTC=keep
+      - --accesslog.fields.names.ClientHost=keep
+      - --accesslog.fields.names.RouterName=keep
+      - --accesslog.fields.names.OriginStatus=keep
+      - --accesslog.fields.names.DownstreamStatus=keep
+      - --accesslog.fields.names.RequestMethod=keep
+      - --accesslog.fields.headers.defaultmode=drop
+      - --accesslog.fields.headers.names.User-Agent=keep
+      - --accesslog.fields.headers.names.Sec-Fetch-Dest=keep
+      - --accesslog.fields.headers.names.Sec-Purpose=keep
+    volumes:
+      - /opt/hostrae/traefik:/hostrae:ro
+      - /opt/hostrae/traefik-journal:/journal
+    networks:
+      docker-api: {}
+      backend:
+        ipv4_address: ${SINGLE_NET:-10.214.0}.3
+    depends_on:
+      - docker-api
+    logging: *logs
+
+  # Traefik faces the Internet: it may only read the list of containers, never give an order to Docker.
+  docker-api:
+    image: tecnativa/docker-socket-proxy:v0.4.1
+    container_name: hostrae-docker-api
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+    logging: *logs
+
+  # Publishes and runs the sites. The only component that commands Docker; nothing can connect to it.
+  agent:
+    build: ./agent
+    image: hostrae-agent:local
+    container_name: hostrae-agent
+    restart: unless-stopped
+    env_file: /opt/hostrae/agent.env
+    environment:
+      CORE_URL: http://api:3000
+      TRAEFIK: hostrae-traefik
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/hostrae/sites:/opt/hostrae/sites
+      - /opt/hostrae/traefik:/opt/hostrae/traefik
+      - /opt/hostrae/traefik-journal:/opt/hostrae/traefik-journal
+    networks:
+      - backend
+    depends_on:
+      - api
+      - traefik
+    logging: *logs
+
+networks:
+  backend:
+    driver_opts:
+      # Not "br-…": the firewall (agent/hostrae-parefeu) treats every br-… network as a network of sites.
+      com.docker.network.bridge.name: hostrae0
+    ipam:
+      config:
+        - subnet: ${SINGLE_NET:-10.214.0}.0/24
+          ip_range: ${SINGLE_NET:-10.214.0}.128/25
+          gateway: ${SINGLE_NET:-10.214.0}.1
+  docker-api:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: hostrae1

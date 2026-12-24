@@ -1,0 +1,23 @@
+-- Livraison 010 : nom de version choisi par l'utilisateur, notes, commit publié ; source GitHub.
+ALTER TABLE deploiements ADD COLUMN IF NOT EXISTS version VARCHAR(40) NULL;
+ALTER TABLE deploiements ADD COLUMN IF NOT EXISTS notes VARCHAR(500) NULL;
+ALTER TABLE deploiements ADD COLUMN IF NOT EXISTS git_commit CHAR(40) NULL;
+ALTER TABLE deploiements ADD COLUMN IF NOT EXISTS git_message VARCHAR(255) NULL;
+UPDATE deploiements SET version = CAST(numero AS CHAR) WHERE version IS NULL AND origine <> 'restauration';
+UPDATE deploiements d JOIN deploiements r ON r.id = d.restaure_de SET d.version = r.version WHERE d.version IS NULL;
+UPDATE deploiements SET version = CAST(numero AS CHAR) WHERE version IS NULL;
+
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_url VARCHAR(300) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_branche VARCHAR(200) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_dossier VARCHAR(300) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_commit CHAR(40) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_message VARCHAR(255) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_commit_le DATETIME NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_recupere_le DATETIME NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_erreur VARCHAR(500) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_cle_publique VARCHAR(200) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_auto TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_webhook CHAR(43) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_secret VARCHAR(64) NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_webhook_le DATETIME NULL;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS git_conflits TEXT NULL;

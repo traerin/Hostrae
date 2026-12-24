@@ -1,0 +1,67 @@
+services:
+  db:
+    image: mariadb:11.8
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${MARIADB_DATABASE}
+      MARIADB_USER: ${MARIADB_USER}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD}
+    volumes:
+      - ${DATA_DIR:-/opt/hostrae/data}/mariadb:/var/lib/mysql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MARIADB_HOST: db
+      MARIADB_DATABASE: ${MARIADB_DATABASE}
+      MARIADB_USER: ${MARIADB_USER}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD}
+    ports:
+      - "${CORE_LISTEN:-127.0.0.1:3000}:3000"
+    volumes:
+      # Archives des sites statiques (propriétaire : uid 1000, l'utilisateur « node » de l'image).
+      - ${DATA_DIR:-/opt/hostrae/data}/archives:/app/archives
+      # Fichiers des sites « Mes fichiers » (brouillons de l'explorateur), même propriétaire.
+      - ${DATA_DIR:-/opt/hostrae/data}/fichiers:/app/fichiers
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # Facultatif (COMPOSE_PROFILES=proxy dans .env) : reverse proxy avec HTTPS automatique, pour qui n'en a pas déjà un.
+  caddy:
+    image: caddy:2-alpine
+    profiles: [proxy]
+    restart: unless-stopped
+    environment:
+      HOSTRAE_URL: ${HOSTRAE_URL:-}
+      SITES_UPSTREAM: ${SITES_UPSTREAM:-127.0.0.1:8080}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@${SITES_DOMAIN:-localhost}}
+      UPSTREAM_PROXIES: ${UPSTREAM_PROXIES:-127.0.0.1/32}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA_DIR:-/opt/hostrae/data}/caddy:/data
+    depends_on:
+      - api
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge

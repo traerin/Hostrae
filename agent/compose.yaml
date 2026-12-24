@@ -1,0 +1,16 @@
+# Agent Hostrae sur Runtime. Configuration (jeton, adresse de Core) : /opt/hostrae/agent.env
+services:
+  agent:
+    build: .
+    image: hostrae-agent:local
+    container_name: hostrae-agent
+    restart: unless-stopped
+    env_file: /opt/hostrae/agent.env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Même chemin dedans et dehors : les dossiers des sites sont montés dans leurs conteneurs par Docker.
+      - /opt/hostrae/sites:/opt/hostrae/sites
+      # Limites par visiteur, relues par Traefik (hostrae-limites).
+      - /opt/hostrae/traefik:/opt/hostrae/traefik
+      # Requêtes reçues par les sites : lues puis effacées toutes les 30 secondes (visites).
+      - /opt/hostrae/traefik-journal:/opt/hostrae/traefik-journal
