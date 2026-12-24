@@ -1,6 +1,7 @@
 // Certificats automatiques (livraison 023) : le Caddy fourni (proxy/Caddyfile) demande ici s'il peut créer un certificat pour ce nom.
 // Oui seulement pour un site existant ou une ancienne adresse encore redirigée : personne ne peut en faire créer pour un nom au hasard.
 import type { FastifyInstance } from 'fastify';
+import { apercuOuvert } from '../apercu.js';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { tr } from '../langue.js';
@@ -13,6 +14,7 @@ export default async function routesProxy(app: FastifyInstance) {
     const d = (req.query as { domain: string }).domain.toLowerCase(); const fin = `.${config.domaineSites}`;
     const nom = d.endsWith(fin) ? d.slice(0, -fin.length) : '';
     if (d === new URL(config.urlPublique).hostname) return { ok: true };
+    if (await apercuOuvert(nom)) return { ok: true };
     if (FORMAT_NOM.test(nom)) {
       const [l] = await db.query('SELECT 1 FROM sites WHERE nom = ? UNION SELECT 1 FROM site_alias WHERE nom = ? AND expire_le > NOW()', [nom, nom]);
       if ((l as unknown[]).length) return { ok: true };

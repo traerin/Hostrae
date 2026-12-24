@@ -1,3 +1,4 @@
+import { machineDeLAgent } from '../porte.js';
 import { enregistrerVisites, noterComptage } from '../cartes.js';
 import { tr } from '../langue.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -10,6 +11,7 @@ import { dossierTransferts, fichierTransfert } from '../dossiers.js';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { db } from '../db.js';
+import { apercuDeTache, archiveApercu, finApercu, noterJournal, retirerInconnus } from '../apercu.js';
 import { noterReglagesAgent, reglagesPourAgent, type ReglagesAgent } from '../installation.js';
 import { enregistrerRefus, limitesPourAgent, noterProtection, type Refus } from '../protection.js';
 import { config } from '../config.js';
@@ -36,7 +38,7 @@ export default async function routesAgent(app: FastifyInstance) {
   app.addHook('onRequest', async (req, reply) => {
     if (req.url.startsWith('/api/agent/')) return agentSeulement(req, reply);
   });
-  app.addHook('preHandler', async (req) => { if (req.url.startsWith('/api/agent/')) contactAgent(); });
+  app.addHook('preHandler', async (req) => { if (req.url.startsWith('/api/agent/')) { machineDeLAgent(req); contactAgent(); } });
 
   // Au démarrage de l'agent : les tâches qu'il avait prises sans les finir sont remises en file.
   app.post('/api/agent/startup', async () => {
@@ -102,6 +104,7 @@ export default async function routesAgent(app: FastifyInstance) {
         if (ok) await marquerModifiee(siteId);
       }
     }
+    if (t.type === 'apercu') await finApercu(id, ok, message ?? null, sortie);
     if (t.type === 'donnees_import') await rm(fichierTransfert(id), { force: true }); // archive importée (ou refusée) : plus utile
     if (t.type === 'donnees_export' && !ok) await rm(fichierTransfert(id), { force: true });
     if (t.type === 'sauvegarder' || t.type === 'restaurer') {
@@ -118,9 +121,20 @@ export default async function routesAgent(app: FastifyInstance) {
 
   // Secrets d'une tâche en cours (jamais stockés dans « taches ») : variables du site pour une mise en ligne,
   // mot de passe de la base pour sa création ou son changement de mot de passe.
+  // Fichiers d'un aperçu (livraison 028).
+  app.get('/api/agent/tasks/:id/preview', {
+    schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1 } } } }
+  }, async (req, reply) => {
+    const siteId = await apercuDeTache((req.params as { id: number }).id);
+    if (!siteId || !existsSync(archiveApercu(siteId))) return reply.code(404).send({ erreur: tr('runtime.archive_not_found') });
+    return reply.type('application/zip').send(createReadStream(archiveApercu(siteId)));
+  });
+
   app.get('/api/agent/tasks/:id/secrets', {
     schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1 } } } }
   }, async (req, reply) => {
+    const apercu = await apercuDeTache((req.params as { id: number }).id);
+    if (apercu) return reply.header('Cache-Control', 'no-store').send(await variablesPourAgent(apercu));
     const [l] = await db.query(
       "SELECT t.type, s.id AS site_id FROM taches t JOIN sites s ON s.nom = t.site_nom WHERE t.id = ? AND t.statut = 'prise' AND t.type IN ('deployer','bdd_creer','bdd_mdp','restaurer')",
       [(req.params as { id: number }).id]);
@@ -214,6 +228,8 @@ export default async function routesAgent(app: FastifyInstance) {
       body: { type: 'object', additionalProperties: false, required: ['texte'], properties: { texte: { type: 'string', maxLength: 200000 } } }
     }
   }, async (req, reply) => {
+    const apercu = await apercuDeTache((req.params as { id: number }).id);
+    if (apercu) { await noterJournal(apercu, (req.body as { texte: string }).texte); return { ok: true }; }
     const [l] = await db.query("SELECT donnees FROM taches WHERE id = ? AND type = 'deployer' AND statut = 'prise'", [(req.params as { id: number }).id]);
     const t = (l as { donnees: string }[])[0];
     if (!t) return reply.code(404).send({ erreur: tr('runtime.task_not_found') });
@@ -257,6 +273,7 @@ export default async function routesAgent(app: FastifyInstance) {
     noterProtection(protection); noterComptage(comptage); noterReglagesAgent(reglages);
     if (visites?.length) await enregistrerVisites(visites);
     if (refus?.length) await enregistrerRefus(refus);
+    await retirerInconnus(sites.map((s) => s.nom));
     const vus = new Map(sites.map((s) => [s.nom, s]));
     const [l] = await db.query("SELECT nom, statut FROM sites WHERE type IS NOT NULL AND deploiement_actif IS NOT NULL AND statut <> 'deploiement'");
     for (const s of l as { nom: string; statut: string }[]) {

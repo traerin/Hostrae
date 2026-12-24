@@ -456,3 +456,18 @@ construction et de l'administration.
 - Restent dans `.env` : domaine, adresse, reverse proxy, base, jeton de l'agent.
 - Domaine changé dans `.env` : constaté au démarrage, tous les sites publiés sont signalés « à appliquer ». « Appliquer à tous »
   (`POST /api/admin/apply-all`) remet en ligne les sites en marche dont un réglage a changé. Étapes complètes : [domain.md](domain.md).
+
+## Aperçu avant publication (livraison 028)
+
+- Bouton « Aperçu » à côté de « Publier » (`src/apercu.ts`, `src/routes/apercu.ts`, table `apercus`) : les fichiers non publiés tournent dans un
+  conteneur à part, à l'adresse `preview-…` du domaine, une heure au plus. Publier le site, l'arrêter ou le supprimer ferme l'aperçu. Un seul par
+  espace. Pas pour les images Docker ni Compose.
+- Mêmes protections qu'un site (gVisor, réseau de l'espace, 512 Mo), mais **hors** de la mémoire partagée de l'espace : un aperçu ne gêne pas les sites en ligne.
+- Le nom de l'aperçu se devine par les registres de certificats : c'est la clé du lien qui protège. Traefik demande à Core à **chaque** requête
+  (`forwardAuth` vers `/api/preview/check`) ; la clé passe du lien à un cookie, puis disparaît de l'adresse. `noindex` partout.
+- Traefik doit donc joindre Core. Par défaut l'adresse de l'agent (`CORE_URL`), sinon `PREVIEW_CHECK_URL` dans `agent.env`.
+- Base de données : copie temporaire (500 Mo au plus) avec son propre compte, écrite par ce compte et jamais en root, effacée à la fin.
+- Les variables sont celles du site, avec `HOSTRAE_PREVIEW=1` en plus : un code peut s'en servir pour ne pas envoyer de vrais e-mails.
+- 028.1 (`src/porte.ts`) : les sites sortent avec l'adresse de Runtime, que le pare-feu laisse joindre Core pour l'agent. Trouvé par l'épreuve d'isolation :
+  un site atteignait la page de connexion sans passer par le reverse proxy. Core apprend l'adresse qui se sert du jeton de l'agent et n'y sert plus que
+  `/api/agent/*` (jeton exigé), `/api/preview/check` et `/health`. L'épreuve vérifie maintenant ces réponses (port en dernier dans `cibles.json`).

@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { config } from './config.js';
 
-export type TypeTache = 'deployer' | 'arreter' | 'demarrer' | 'supprimer' | 'journaux' | 'bdd_creer' | 'bdd_mdp' | 'bdd_supprimer' | 'donnees_export' | 'donnees_import' | 'donnees_supprimer' | 'renommer' | 'alias_retirer' | 'limites' | 'originaux' | 'sauvegarder' | 'restaurer';
+export type TypeTache = 'deployer' | 'arreter' | 'demarrer' | 'supprimer' | 'journaux' | 'bdd_creer' | 'bdd_mdp' | 'bdd_supprimer' | 'donnees_export' | 'donnees_import' | 'donnees_supprimer' | 'renommer' | 'alias_retirer' | 'limites' | 'originaux' | 'sauvegarder' | 'restaurer' | 'apercu' | 'apercu_retirer';
 
 // Ajoute une tâche pour l'agent de Runtime. Les données contiennent tout ce dont l'agent a besoin :
 // il ne lit jamais la base, et une tâche reste exécutable même si le site a été supprimé entre-temps.

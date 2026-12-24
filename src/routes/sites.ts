@@ -79,7 +79,7 @@ export default async function routesSites(app: FastifyInstance) {
         reglages: { type: s.env_type, version: s.env_version, installer: s.env_installer, construire: s.env_construire, demarrer: s.env_demarrer, port: s.env_port, sortie: s.env_sortie },
         effectif: await effectif(s, await dossierPublie(s)), versions: VERSIONS
       },
-      config_a_appliquer: await configAAppliquer(s.id), dossiers_a_publier: await dossiersAPublier(s),
+      config_a_appliquer: await configAAppliquer(s.id), base_prete: ((await db.query("SELECT 1 FROM site_bases WHERE site_id = ? AND statut = 'prete'", [s.id]))[0] as unknown[]).length > 0, dossiers_a_publier: await dossiersAPublier(s),
       suspension: await infoSuspensions(req.utilisateur!, s.id), disque: await resumeDisque(s.espace_id, s.disque_go), alias: (await aliasDe(s.id)) ?? null,
       requetes: { site: s.limite_requetes, generale: await limiteGenerale() },
       carte: (await cartesDe(req.utilisateur!.id, [s.id])).get(s.id), visites: (await visitesDe([s.id], 30)).get(s.id), comptage: visitesComptees(),

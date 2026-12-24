@@ -78,6 +78,9 @@ bash /opt/hostrae/agent/hostrae-limites enable
 
 The last two set up the firewall between the sites and Runtime, then the visitor limit and the visit counter.
 
+Previews need one more thing: Traefik asks Core who may see them. From Runtime, `docker exec <traefik container> wget -S -O- http://CORE:3000/api/preview/check`
+must answer 403 (refused, since there is no key), not a timeout.
+
 To update: Core first (`git pull && docker compose up -d --build`), then `cd && hostrae-agent-maj` on Runtime.
 
 ## Reverse proxy

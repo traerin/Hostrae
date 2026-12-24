@@ -1,3 +1,4 @@
+import { entreeRefusee } from './porte.js';
 import { menageVisites } from './cartes.js';
 import { langue, langueConnue, langueDe, traduire, tr } from './langue.js';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
@@ -30,6 +31,8 @@ import routesVolumes from './routes/volumes.js';
 import routesSauvegardes from './routes/sauvegardes.js';
 import { menageSauvegardes, planifier } from './sauvegardes.js';
 import routesSupervision from './routes/supervision.js';
+import routesApercu from './routes/apercu.js';
+import { menageApercus } from './apercu.js';
 import routesInstallation from './routes/installation.js';
 import { chargerInstallation, constaterDomaine } from './installation.js';
 import routesProxy from './routes/proxy.js';
@@ -66,6 +69,11 @@ async function demarrer(): Promise<void> {
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
   await app.register(multipart);
+
+  // Depuis la machine des sites, seuls l'agent et la vérification des aperçus passent.
+  app.addHook('onRequest', async (req, reply) => {
+    if (entreeRefusee(req)) return reply.code(403).send({ erreur: tr('api.request_refused') });
+  });
 
   // Une action ne peut venir que de l'interface elle-même. Les sites hébergés partagent le domaine : pour le navigateur, SameSite ne
   // les distingue pas de Hostrae. (Appels sans navigateur : pas d'en-tête Origin, mais pas de cookie volable non plus.)
@@ -175,6 +183,7 @@ async function demarrer(): Promise<void> {
   await app.register(routesSupervision);
   await app.register(routesProxy);
   await app.register(routesInstallation);
+  await app.register(routesApercu);
 
   await attendreBase();
   const n = await migrer(app.log);
@@ -187,6 +196,7 @@ async function demarrer(): Promise<void> {
   await constaterDomaine().then((x) => { if (x) app.log.warn({ sites: x }, 'domain changed: every site must be put back online'); });
   await menage().catch((e) => app.log.warn(e, 'file cleanup'));
   setInterval(() => { menageTransferts().catch(() => {}); menageAlias().catch(() => {}); menageSauvegardes().catch((e) => app.log.warn(e, 'backup cleanup')); }, 600 * 1000).unref();
+  setInterval(() => { menageApercus().catch((e) => app.log.warn(e, 'preview cleanup')); }, 60 * 1000).unref();
   setInterval(() => { planifier(app.log).catch((e) => app.log.error(e, 'nightly backups')); }, 60 * 1000).unref();
   setInterval(() => { surveiller(app.log).catch((e) => app.log.error(e, 'monitoring')); }, Number(process.env.SURVEILLANCE_MS ?? 60000)).unref();
   setInterval(() => { menageMesures().catch(() => {}); menageVisites().catch(() => {}); }, 3600 * 1000).unref();

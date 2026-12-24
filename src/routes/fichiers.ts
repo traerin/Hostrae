@@ -1,4 +1,5 @@
 // Explorateur de fichiers des sites « Mes fichiers ». Toute opération passe par morceaux() et resoudre() (voir fichiers.ts).
+import { etatApercu } from '../apercu.js';
 import { tr } from '../langue.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { disqueEspace, verifierPlace, placeCore, PLEIN_CORE } from '../disque.js';
@@ -105,6 +106,7 @@ export default async function routesFichiers(app: FastifyInstance) {
       occupation: await occupation(s),
       publication_auto: !!s.publication_auto,
       en_cours: s.statut === 'deploiement',
+      apercu: await etatApercu(s.id, s.source, actuel),
       version_suivante: await versionSuivante(s.id),
       git: git && {
         supprimes: git.supprimes, conflits: lireConflits(s),

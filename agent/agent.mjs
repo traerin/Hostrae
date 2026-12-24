@@ -22,6 +22,7 @@ if (!process.env.CORE_URL) { console.error('Missing setting in agent.env: CORE_U
 const C = {
   core: process.env.CORE_URL.replace(/\/+$/, ''),
   jeton: process.env.AGENT_TOKEN ?? '',
+  coreVuDeTraefik: (process.env.PREVIEW_CHECK_URL ?? process.env.CORE_URL).replace(/\/+$/, ''), // accès aux aperçus (028)
   sites: process.env.SITES_DIR ?? '/opt/hostrae/sites',
   runtime: process.env.RUNTIME ?? 'runsc',
   traefik: process.env.TRAEFIK ?? 'traefik',
@@ -326,12 +327,12 @@ async function sansLien(racine, chemin) {
   if ((await realpath(chemin)) !== attendu) throw new Error(tr('runtime.x_is_a_link_only_a_real', path.relative(racine, chemin)));
   return chemin;
 }
-async function preparerStatique(site, depId, deballer = true) {
+async function preparerStatique(site, depId, deballer = true, source = `/api/agent/archives/${depId}`) {
   const dossierSite = path.join(C.sites, site);
   const cible = path.join(dossierSite, String(depId));
   const zip = path.join(dossierSite, `${depId}.zip`);
   await mkdir(dossierSite, { recursive: true });
-  const r = await core('GET', `/api/agent/archives/${depId}`);
+  const r = await core('GET', source);
   await writeFile(zip, Buffer.from(await r.arrayBuffer()));
   const entrees = (await commande('unzip', ['-Z1', zip])).split('\n').filter(Boolean);
   if (!entrees.length) throw new Error(tr('runtime.empty_archive'));
@@ -516,7 +517,8 @@ async function deployer(t) {
   const fichiers = [];
   const d = t.donnees;
   // La mise en ligne échoue si la limite commune ne peut pas être posée : jamais de site hors limites en silence.
-  const commune = await poserLimites(d.espace_id, d.limites, 2);
+  // Un aperçu reste hors de la limite de l'espace : à court de mémoire, il ne doit pas faire tomber le site en ligne.
+  const commune = d.apercu ? false : await poserLimites(d.espace_id, d.limites, 2);
   try { return await deployerAvec(t, fichiers, commune ? slice(d.espace_id) : null); }
   finally {
     for (const f of fichiers) await f.effacer().catch(() => {});
@@ -530,6 +532,7 @@ async function deployerAvec(t, fichiers, groupe) {
   const reseauEspace = await reseau(d.espace_id);
   // Variables du site (et de sa base) : demandées à Core maintenant, jamais stockées dans la tâche.
   const sec = await secrets(t);
+  if (d.apercu) await preparerSecretsApercu(t, sec);
   const noms = ['-v', `${await resolveurs()}:/etc/resolv.conf:ro`];
   if (sec.bdd && d.type !== 'compose') { await assurerBdd(); noms.push('--add-host', `bdd:${await connecterBdd(reseauEspace)}`); }
   if (sec.illisibles?.length) await journal(t.id, tr('runtime.warning_unreadable_variables_ignored_x_enter', sec.illisibles.join(', '))).catch(() => {});
@@ -545,7 +548,7 @@ async function deployerAvec(t, fichiers, groupe) {
   let image = d.image; let port = d.port; let commandeSite = []; let montages = []; let avert = ''; let variables = [];
   let libelle = '';
   if (statique) {
-    const p = await preparerStatique(site, d.deploiement_id);
+    const p = await preparerStatique(site, d.deploiement_id, true, d.apercu ? `/api/agent/tasks/${t.id}/preview` : undefined);
     if (env.type === 'php') {
       if (!VERSIONS.php.includes(env.version)) throw new Error(tr('runtime.unknown_php_version'));
       image = await imagePhp(env.version, t.id); port = 80; libelle = ` (PHP ${env.version})`;
@@ -600,7 +603,7 @@ async function deployerAvec(t, fichiers, groupe) {
     '--label', 'traefik.enable=true', '--label', `traefik.docker.network=${reseauEspace}`,
     '--label', `traefik.http.routers.${routeur}.rule=Host(\`${site}.${d.domaine}\`)`,
     '--label', `traefik.http.routers.${routeur}.entrypoints=web`,
-    '--label', `traefik.http.services.${routeur}.loadbalancer.server.port=${Number(port)}`,
+    '--label', `traefik.http.services.${routeur}.loadbalancer.server.port=${Number(port)}`, ...(d.apercu ? etiquettesApercu(routeur) : []),
     ...(groupe ? ['--cgroup-parent', groupe] : []), ...noms, ...variables, ...montages, image, ...commandeSite];
   await docker(args);
   // Le nouveau conteneur doit tenir quelques secondes avant de remplacer l'ancien (plus longtemps pour Node.js).
@@ -912,6 +915,68 @@ async function retirerAlias(nom) {
   return { message: tr('runtime.old_address_x_released', nom) };
 }
 
+// ---------- Aperçu avant publication (livraison 028) ----------
+// Lancé comme un site, sous le nom « preview-… » donné par Core, avec ses propres limites et une copie de la base du site.
+const NOM_APERCU = /^preview-[a-z0-9]{14}$/;
+const BASE_COPIEE_MAX = 500 * 1024 * 1024;
+const baseCopiee = (nom) => `s_${nom.replace(/-/g, '_')}`; // même calcul dans Core
+// Chaque requête est d'abord soumise à Core, qui vérifie la clé du lien ; les moteurs de recherche sont tenus à l'écart.
+const etiquettesApercu = (routeur) => ['--label', `traefik.http.routers.${routeur}.middlewares=${routeur}-acces,${routeur}-robots`,
+  '--label', `traefik.http.middlewares.${routeur}-acces.forwardauth.address=${C.coreVuDeTraefik}/api/preview/check`,
+  '--label', `traefik.http.middlewares.${routeur}-robots.headers.customresponseheaders.X-Robots-Tag=noindex, nofollow`];
+async function lancerApercu(t) {
+  if (!NOM_APERCU.test(t.site)) throw new Error(tr('runtime.invalid_name'));
+  t.donnees.apercu = true; t.donnees.deploiement_id = t.id;
+  return deployer(t);
+}
+async function preparerSecretsApercu(t, sec) {
+  sec.variables = { ...(sec.variables ?? {}), HOSTRAE_PREVIEW: '1' };
+  if (!sec.bdd) return;
+  const source = t.donnees.bdd; const copie = baseCopiee(t.site); verifierBase(source); await assurerBdd();
+  const taille = Number((await sql(`SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = '${source.nom}';`)).trim());
+  if (taille > BASE_COPIEE_MAX) throw new Error(tr('preview.the_database_is_too_large_to_copy', 500));
+  await journal(t.id, tr('preview.copying_the_database'));
+  const mdp = randomBytes(24).toString('hex');
+  await bddSupprimer({ nom: copie, utilisateur: copie });
+  await sql(`CREATE DATABASE \`${copie}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER '${copie}'@'%' IDENTIFIED BY '${mdp}' WITH MAX_USER_CONNECTIONS 10;
+GRANT ALL PRIVILEGES ON \`${copie}\`.* TO '${copie}'@'%';
+FLUSH PRIVILEGES;`);
+  await copierBase(source, copie, mdp);
+  Object.assign(sec.variables, { DB_NAME: copie, DB_USER: copie, DB_PASSWORD: mdp, DATABASE_URL: `mysql://${copie}:${mdp}@bdd:3306/${copie}` });
+}
+// Écrite avec le compte de la copie, jamais en root : ce qu'un site a rangé dans sa base (déclencheur, vue, procédure) ne peut rien
+// toucher d'autre. Leur auteur devient ce compte, et la base citée par son nom devient la copie.
+async function copierBase(source, copie, mdp) {
+  const lu = spawn('docker', ['exec', BDD, 'sh', '-c', 'MYSQL_PWD="$(cat /run/secrets/root)" exec mariadb-dump -uroot --single-transaction --quick --routines --triggers --events --hex-blob "$1"', 'sh', source.nom], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let erreurs = ''; lu.stderr.on('data', (x) => { erreurs = (erreurs + x).slice(-800); });
+  const fin = new Promise((ok) => lu.on('close', ok));
+  const minuteur = setTimeout(() => lu.kill('SIGKILL'), 300000);
+  const env = await fichierEnv({ MYSQL_PWD: mdp });
+  try {
+    await vers([lu.stdout, remplacer([[`\`${source.nom}\`.`, `\`${copie}\`.`], [` ${source.nom}.`, ` ${copie}.`]]), sansAuteur()], ['exec', '-i', ...env.args, BDD, 'mariadb', '-u', copie, copie]);
+    const code = await fin; if (code !== 0) throw new Error(erreurs.trim() || tr('runtime.code_x', code));
+  } catch (e) { throw new Error(tr('preview.the_database_could_not_be_copied_x', e.message)); }
+  finally { clearTimeout(minuteur); lu.kill(); await env.effacer().catch(() => {}); }
+}
+// Remplace des textes dans un flux, même coupés entre deux morceaux.
+function remplacer(paires) {
+  const garde = Math.max(...paires.map(([a]) => a.length)) - 1; let reste = '';
+  const changer = (x) => paires.reduce((r, [a, b]) => r.replaceAll(a, b), x);
+  return new Transform({
+    transform(x, _e, suite) { const s = changer(reste + x.toString('latin1')); reste = s.slice(-garde); suite(null, Buffer.from(s.slice(0, -garde), 'latin1')); },
+    flush(suite) { suite(null, Buffer.from(changer(reste), 'latin1')); }
+  });
+}
+async function retirerApercu(t) {
+  if (!NOM_APERCU.test(t.site)) throw new Error(tr('runtime.invalid_name'));
+  const espace = Number(t.donnees.espace_id) || Number((await docker(['inspect', '-f', '{{index .Config.Labels "hostrae.espace"}}', nomConteneur(t.site)]).catch(() => '')).trim());
+  const enTrop = (await docker(['ps', '-aq', '--filter', `label=hostrae.site=${t.site}`]).catch(() => '')).trim().split('\n').filter(Boolean);
+  if (enTrop.length) await docker(['rm', '-f', ...enTrop]).catch(() => {});
+  await supprimer({ ...t, donnees: { ...t.donnees, espace_id: espace } });
+  return { message: tr('preview.removed') };
+}
+
 async function supprimer(t) {
   await docker(['rm', '-f', nomConteneur(t.site)]).catch(() => {});
   await composeArreter(t.site, true);
@@ -1123,20 +1188,22 @@ function sansAuteur() {
   });
 }
 
+// Envoie un flux dans une commande docker, et rapporte ce qu'elle a répondu en cas d'échec.
+async function vers(flux, args) {
+  const p = spawn('docker', args, { stdio: ['pipe', 'ignore', 'pipe'] });
+  let erreurs = ''; p.stderr.on('data', (x) => { erreurs = (erreurs + x).slice(-1500); });
+  const fin = new Promise((ok) => p.on('close', ok));
+  const envoi = await pipeline(...flux, p.stdin).then(() => null, (e) => e);
+  const code = await fin;
+  if (code !== 0 || envoi) throw new Error(erreurs.trim() || envoi?.message || tr('runtime.code_x', code));
+}
+
 // Restaurer : données remplacées, site arrêté pendant l'opération ; Core relance ensuite la version sauvegardée.
 async function restaurer(t) {
   const d = t.donnees;
   const lire = async (piece) => Readable.fromWeb((await core('GET', `/api/agent/tasks/${t.id}/backup/${piece}`, undefined, 3600000)).body);
   const ids = await conteneursDuSite(t.site, 'running');
   if (ids.length) await docker(['stop', '-t', '10', ...ids]);
-  const vers = async (flux, args) => {
-    const p = spawn('docker', args, { stdio: ['pipe', 'ignore', 'pipe'] });
-    let erreurs = ''; p.stderr.on('data', (x) => { erreurs = (erreurs + x).slice(-1500); });
-    const fin = new Promise((ok) => p.on('close', ok));
-    const envoi = await pipeline(...flux, p.stdin).then(() => null, (e) => e);
-    const code = await fin;
-    if (code !== 0 || envoi) throw new Error(erreurs.trim() || envoi?.message || tr('runtime.code_x', code));
-  };
   try {
     for (const v of d.volumes ?? []) {
       if (!NOM_DOSSIER.test(v)) throw new Error(tr('runtime.invalid_volume_x', v));
@@ -1171,7 +1238,7 @@ async function verifierDisque() {
 
 async function executer(t) {
   if (t.donnees?.limites) t.donnees.limites = limitesReelles(t.donnees.limites);
-  if (t.type === 'deployer' || t.type === 'donnees_import') await verifierDisque();
+  if (['deployer', 'donnees_import', 'apercu'].includes(t.type)) await verifierDisque();
   if (!NOM.test(t.site)) throw new Error(tr('runtime.invalid_site_name'));
   switch (t.type) {
     case 'deployer': return deployer(t);
@@ -1190,6 +1257,8 @@ async function executer(t) {
     case 'renommer': return renommerSite(t);
     case 'alias_retirer': return retirerAlias(t.donnees.nom);
     case 'supprimer': return supprimer(t);
+    case 'apercu': return lancerApercu(t);
+    case 'apercu_retirer': return retirerApercu(t);
     case 'bdd_creer': return bddCreer(t);
     case 'originaux': return originaux(t);
     case 'donnees_export': return donneesExport(t);
@@ -1221,13 +1290,17 @@ async function executer(t) {
 
 // Chaque site répond-il sur son port ? Simple ouverture de connexion depuis Traefik (le chemin des visiteurs), sans requête
 // HTTP : rien n'apparaît dans les journaux du site. Sans résultat fiable, le site est absent de la réponse.
-// Deux versions de nc existent : avec « -z » (connexion seule), ou sans. Sans, une connexion restée ouverte (coupée par
-// timeout) compte comme une réponse.
+// Deux versions de nc existent : avec « -z » (connexion seule), ou sans. Sans, une connexion restée ouverte (coupée après
+// 5 s) compte comme une réponse. Pas de « timeout » : dans ce conteneur, chaque appel laisserait un processus mort.
 const ESSAI_PORTS = `command -v nc >/dev/null || exit 0
 if nc -z -w 1 127.0.0.1 1 2>&1 </dev/null | grep -qiE 'usage|option'; then z=; else z=-z; fi
 for x; do (
   if [ -n "$z" ]; then nc -z -w 3 "\${x%:*}" "\${x#*:}" </dev/null >/dev/null 2>&1; c=$?
-  else timeout 5 nc -w 3 "\${x%:*}" "\${x#*:}" </dev/null >/dev/null 2>&1; c=$?; case $c in 124|143) c=0;; esac; fi
+  else
+    nc -w 3 "\${x%:*}" "\${x#*:}" </dev/null >/dev/null 2>&1 & p=$!; i=0
+    while [ $i -lt 5 ] && kill -0 $p 2>/dev/null; do sleep 1; i=$((i+1)); done
+    if kill $p 2>/dev/null; then c=0; else c=; fi; wait $p 2>/dev/null; c=\${c:-$?}
+  fi
   echo "$x $c"
 ) & done; wait`;
 async function essayerPorts(noms) {

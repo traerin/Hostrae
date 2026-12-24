@@ -1,6 +1,7 @@
 import { tr } from './langue.js';
 import { db } from './db.js';
 import { config } from './config.js';
+import { NOM_APERCU } from './apercu.js';
 
 // Un nom de site : minuscules, chiffres et tirets, 3 à 40 caractères, sans tiret au début ni à la fin.
 export const FORMAT_NOM = /^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/;
@@ -25,6 +26,7 @@ export async function verifierNom(nomBrut: string): Promise<Verdict> {
     return { disponible: false, raison: tr('names.invalid_format_3_to_40_characters_lowercase') };
   }
   if (`${nom}.${config.domaineSites}` === new URL(config.urlPublique).hostname) return { disponible: false, raison: tr('names.this_name_is_reserved') }; // Hostrae lui-même
+  if (NOM_APERCU.test(nom)) return { disponible: false, raison: tr('names.this_name_is_reserved') }; // adresses des aperçus
   const [res] = await db.query('SELECT nom FROM noms_reserves WHERE nom = ?', [nom]);
   if ((res as unknown[]).length) return { disponible: false, raison: tr('names.this_name_is_reserved') };
   const [pris] = await db.query('SELECT id FROM sites WHERE nom = ?', [nom]);

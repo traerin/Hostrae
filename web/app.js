@@ -869,7 +869,7 @@ async function explorateur(d) {
     catch (e) { if (e.status === 404 && dossier) { courant = ''; return charger(''); } throw e; }
     courant = etat.dossier; sessionStorage.setItem(`hostrae-dossier-${siteId}`, courant);
     for (const c of [...selection]) if (!etat.elements.some((x) => x.chemin === c)) selection.delete(c);
-    dessiner();
+    dessiner(); suivreApercu();
   }
   const recharger = () => charger().catch((e) => notifier(e.message, true));
   const action = async (fn, succes) => {
@@ -880,6 +880,32 @@ async function explorateur(d) {
   const ouvrir = (dossier) => { selection.clear(); courant = dossier; recharger(); };
   const parentDe = (c) => (c.includes('/') ? c.slice(0, c.lastIndexOf('/')) : '');
   const dans = (dossier, nom) => (dossier ? `${dossier}/${nom}` : nom);
+
+  // ----- Aperçu avant publication (livraison 028) -----
+  let attenteApercu;
+  function suivreApercu() {
+    clearTimeout(attenteApercu);
+    if (etat?.apercu?.statut !== 'preparation') return;
+    attenteApercu = setTimeout(() => { if (zone.isConnected) recharger(); }, 2500);
+  }
+  async function lancerApercu() {
+    if (d.base_prete && !await confirmer(tr('preview.preview_with_a_copy_of_the_database'), tr('preview.the_real_database_is_not_touched'), tr('preview.start'), false)) return;
+    await action(() => api('POST', `/api/sites/${siteId}/preview`, {}));
+  }
+  function bandeauApercu(a) {
+    const arreter = h('button', { type: 'button', onclick: () => action(() => api('DELETE', `/api/sites/${siteId}/preview`), tr('preview.stopped')) }, a.statut === 'erreur' ? tr('preview.close') : tr('preview.stop'));
+    if (a.statut === 'preparation') return h('div', { class: 'bandeau info essai', role: 'status' }, h('div', { class: 'bandeau-texte' }, h('p', {}, h('strong', {}, tr('preview.being_prepared'))), h('div', { class: 'attente', 'aria-hidden': 'true' }, h('span', {}))), ecriture && arreter);
+    if (a.statut === 'erreur') return h('div', { class: 'bandeau info essai', role: 'alert' }, h('div', { class: 'bandeau-texte' }, h('p', {}, h('strong', {}, tr('preview.failed'))), h('p', { class: 'erreur' }, a.message),
+      h('p', { class: 'petit' }, tr('preview.the_online_site_is_not_affected')), a.journal && h('details', {}, h('summary', {}, tr('preview.build_log')), h('pre', { class: 'journaux' }, a.journal))),
+      ecriture && h('button', { type: 'button', onclick: lancerApercu }, tr('logs.try_again')));
+    const heure = new Date(a.expire_le).toLocaleTimeString(LANGUE.locale, { hour: '2-digit', minute: '2-digit' });
+    return h('div', { class: 'bandeau info essai' }, h('div', { class: 'bandeau-texte' }, h('p', {}, h('strong', {}, a.depasse ? tr('preview.your_latest_changes_are_not_in_it') : tr('preview.ready'))),
+      h('p', { class: 'petit' }, tr('preview.anyone_with_the_link_until_x', heure), a.avec_base ? ` ${tr('preview.uses_a_copy_of_the_database')}` : '')),
+      ecriture && arreter,
+      h('button', { type: 'button', onclick: async (ev) => { const b = ev.currentTarget; try { await navigator.clipboard.writeText(a.adresse); b.textContent = tr('preview.link_copied'); setTimeout(() => { b.textContent = tr('preview.copy_the_link'); }, 1800); } catch { notifier(a.adresse); } } }, tr('preview.copy_the_link')),
+      ecriture && a.depasse && h('button', { type: 'button', onclick: lancerApercu }, tr('preview.update')),
+      h('a', { class: 'bouton principal', href: a.adresse, target: '_blank', rel: 'noopener' }, tr('preview.open')));
+  }
 
   // ----- Actions -----
   async function publier() {
@@ -1130,10 +1156,13 @@ async function explorateur(d) {
           h('p', {}, h('strong', {}, tr('files.x_not_published', pluriel(n, 'unit.change'), n > 1 ? 's' : '')), `${DEUX_POINTS}${parts} · `,
             h('button', { type: 'button', class: 'lien-bouton', 'aria-expanded': 'false', onclick: (ev) => { detail.hidden = !detail.hidden; ev.target.setAttribute('aria-expanded', String(!detail.hidden)); ev.target.textContent = detail.hidden ? tr('files.show_details') : tr('files.hide_details'); } }, tr('files.show_details'))),
           h('p', { class: 'petit' }, etat.publication_auto ? tr('files.automatic_publishing_is_on_the_site_will') : tr('files.the_online_site_doesnt_change_until_you')),
+          etat.apercu === null && h('p', { class: 'petit' }, tr('preview.not_available_for_docker_sites')),
           detail),
         ecriture && !estGit && h('button', { type: 'button', onclick: annulerTout }, tr('files.discard_changes_2')),
+        ecriture && etat.apercu?.statut !== undefined && !['pret', 'preparation'].includes(etat.apercu.statut) && h('button', { type: 'button', title: tr('preview.see_it_before_publishing'), onclick: lancerApercu }, tr('preview.preview')),
         ecriture && h('button', { type: 'button', class: 'principal', disabled: etat.en_cours || (suivi.siteId === siteId && suivi.numero && !suivi.resultat), onclick: publier }, tr('files.publish'))));
     }
+    if (etat.apercu && etat.apercu.statut !== 'aucun') res.push(bandeauApercu(etat.apercu));
     if (estGit) res.push(...bandeauxGit());
     if (s.source === 'compose') res.push(h('div', { class: 'bandeau info' }, h('p', {}, tr('files.docker_site_a_compose_yaml_at_the'),
       h('button', { type: 'button', class: 'lien-bouton', onclick: () => aideCompose() }, tr('files.what_is_allowed')))));
@@ -2712,7 +2741,7 @@ const ACTIONS = {
   collaborateur_invite: tr('ui.collaborator_invited'), membre_ajoute: tr('share.collaborator_added'), membre_retire: tr('ui.collaborator_removed'), membre_modifie: tr('ui.collaborators_sites_changed'), site_volumes: tr('ui.volume_changed'),
   site_sauvegarde: tr('ui.site_backup'), site_sauvegarde_supprimee: tr('ui.backup_deleted'), site_restauration: tr('ui.site_restore'),
   site_reserve: tr('ui.site_created'), site_supprime: tr('ui.site_deleted'), site_deploiement: tr('ui.deployment'), site_source: tr('site.site_source'), site_environnement: tr('ui.site_environment'),
-  site_depot: tr('ui.github_repository'), site_cle_deploiement: tr('ui.deploy_key'), site_webhook: tr('git.github_webhook'), fichiers_import: tr('ui.file_import')
+  site_apercu: tr('preview.preview'), site_depot: tr('ui.github_repository'), site_cle_deploiement: tr('ui.deploy_key'), site_webhook: tr('git.github_webhook'), fichiers_import: tr('ui.file_import')
 };
 const libelleAction = (a) => ACTIONS[a] || a.replace(/_/g, ' ');
 

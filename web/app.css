@@ -523,3 +523,4 @@ main select,main input{max-width:100%;min-width:0}.infos dd{min-width:0;overflow
 .champ-nom .suffixe input{background:none}.carte .champ-nom{max-width:640px}
 form>.erreur:empty{display:none}.bandeau.brouillon>button:last-child{margin-left:auto}
 .source{margin:1.5rem 0 0}.dehors-page>.source{margin-top:auto}
+.bandeau.essai{box-shadow:inset 0 -5px 0 var(--coque);padding-bottom:1.25rem}.bandeau.essai .erreur{margin:.3rem 0;overflow-wrap:anywhere}.bandeau.essai .attente{max-width:320px;margin-top:.5rem;--tg:#2f4fe8}:root[data-theme=sombre] .bandeau.essai .attente{--tg:#8ea2ff}.bandeau.essai pre{max-height:260px;overflow:auto;margin:.5rem 0 0}.bandeau.essai>button:not(.principal){background:var(--creux)}

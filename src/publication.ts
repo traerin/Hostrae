@@ -4,6 +4,7 @@ import { mkdir, rm, readdir, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { db } from './db.js';
 import { config } from './config.js';
+import { arreterApercu } from './apercu.js';
 import { ajouterTache } from './taches.js';
 import { analyserCompose } from './compose.js';
 import { verifierPublication } from './disque.js';
@@ -198,6 +199,7 @@ export async function publier(siteId: number, auteur: number, ip: string | null,
     }
     const env = await effectif(s, publie);
     await lancerDeploiement(s, dep.id, 'statique', null, null, auteur, ip, tr('publish.version_x_x', dep.version, env.libelle), env);
+    await arreterApercu(s.id, auteur);
     await elaguer(s.id);
     return dep;
   });

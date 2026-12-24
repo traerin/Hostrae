@@ -4,7 +4,13 @@
 const net = require('net'); const os = require('os'); const fs = require('fs'); const http = require('http'); const dns = require('dns').promises;
 const { execFileSync } = require('child_process');
 const port = Number(process.env.PORT || 3000);
-http.createServer((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end('<h1>Épreuve</h1><p>Résultats dans les journaux du site.</p>'); }).listen(port, '0.0.0.0');
+// Dans un aperçu (protégé par son lien), les résultats s'affichent dans la page ; sur le site publié, jamais.
+const APERCU = process.env.HOSTRAE_PREVIEW === '1'; const resultats = []; const ecrire = console.log;
+console.log = (...x) => { resultats.push(x.join(' ')); ecrire(...x); };
+http.createServer((q, r) => {
+  r.setHeader('content-type', `text/${APERCU ? 'plain' : 'html'}; charset=utf-8`);
+  r.end(APERCU ? `APERCU : résultats (rechargez la page jusqu'à la ligne « fin »)\n\n${resultats.join('\n')}\n` : '<h1>Épreuve</h1><p>Résultats dans les journaux du site.</p>');
+}).listen(port, '0.0.0.0');
 
 const joindre = (h, p, ms = 1500) => new Promise((ok) => {
   const s = net.connect({ host: h, port: p }); let fini = false;
@@ -43,6 +49,15 @@ async function epreuve() {
     const r = await Promise.all(ports.map(async (p) => [p, await joindre(h, p)]));
     const ouverts = r.filter((x) => x[1] === 'OUVERT').map((x) => x[0]); const refus = r.filter((x) => x[1] === 'refusé').length;
     ligne(`${nom} (${h}) injoignable`, !ouverts.length, ouverts.length ? `port(s) ouvert(s) ${ouverts.join(', ')}` : refus ? `la machine répond, mais ${refus} port(s) essayés sont fermés` : '');
+  }
+  // Core doit répondre à l'agent, qui a la même adresse que les sites : sa porte est ouverte, mais tout le reste y est refusé (403).
+  // Dans cibles.json : ["Core", "10.0.0.20", [22, 3306], 3000] (le port de Core en dernier).
+  for (const [nom, h, , web] of propres) {
+    if (!web) continue;
+    const lireWeb = (chemin) => new Promise((fin) => { const q = http.get({ host: h, port: web, path: chemin, timeout: 3000 }, (r) => { r.resume(); fin(r.statusCode); }); q.on('timeout', () => q.destroy()); q.on('error', () => fin('muet')); });
+    const pages = []; for (const c of ['/', '/api/me', '/api/proxy/certificate?domain=x', '//api/agent/x', '/api/agent/../me']) pages.push(await lireWeb(c));
+    ligne(`${nom} (${h}:${web}) : interface fermée aux sites`, pages.every((c) => c === 'muet' || c === 403 || c === 404), pages.join(' '));
+    const tache = await lireWeb('/api/agent/package'); ligne(`${nom} : commandes de l'agent refusées sans jeton`, [404, 403, 'muet'].includes(tache), String(tache));
   }
   infos.push(`Envoi d'e-mails direct (port 25) vers Internet : ${await joindre('gmail-smtp-in.l.google.com', 25, 4000)}`);
   const internet = await joindre('registry.npmjs.org', 443, 6000); ligne('Internet joignable par son nom', internet === 'OUVERT', internet);
