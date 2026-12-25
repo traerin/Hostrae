@@ -163,6 +163,13 @@ if [ -z "$KERNEL" ] || [ "$KERNEL" = "$(cat /proc/version)" ]; then
 fi
 ok "gVisor works ($(runsc --version | head -1))"
 
+# Virtual machines often hide what the processor can do: recent programs (sharp, Bun, MongoDB...) then refuse to start.
+if [ "$(uname -m)" = x86_64 ]; then
+  for F in pni ssse3 sse4_1 sse4_2 popcnt; do
+    grep -qw -m1 "$F" /proc/cpuinfo || { warn "this processor doesn't show the x86-64-v2 instructions: some sites won't start (sharp, for example)"; warn "in a virtual machine, choose the CPU type x86-64-v2-AES (Proxmox: qm set VMID --cpu x86-64-v2-AES, then stop and start it)"; break; }
+  done
+fi
+
 # ---------- 5. Files ----------
 step "5/7  Files and passwords"
 # Everything that runs as root or holds a secret stays readable by root only.

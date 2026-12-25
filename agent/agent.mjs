@@ -1375,7 +1375,9 @@ async function lireJournal(fichier) {
   const f = path.join(C.journalTraefik, 'acces.log'); const lu = path.join(C.journalTraefik, 'lu.log');
   if (!existsSync(lu)) { // sinon : reste d'une lecture interrompue, à finir d'abord
     if (!existsSync(f) || (await stat(f)).size === 0) return [];
-    await rename(f, lu); await docker(['kill', '--signal', 'USR1', C.traefik]); await new Promise((ok) => setTimeout(ok, 500));
+    await rename(f, lu);
+    // Par « exec », jamais « docker kill » : Docker croirait à un arrêt voulu et ne relancerait plus Traefik au démarrage de la machine (030.3).
+    await docker(['exec', C.traefik, 'kill', '-USR1', '1']); await new Promise((ok) => setTimeout(ok, 500));
   }
   return lu;
 }
@@ -1523,8 +1525,14 @@ function lancerMesure() {
 }
 const CHANGE_LE_DISQUE = new Set(['deployer', 'supprimer', 'renommer', 'donnees_import', 'restaurer', 'donnees_supprimer', 'bdd_creer', 'bdd_supprimer']);
 
+// Au démarrage de l'agent, donc de la machine : sans Traefik, aucun site ne répond.
+async function relancerTraefik() {
+  if ((await docker(['ps', '-aq', '--filter', `name=^/${C.traefik}$`, '--filter', 'status=exited'])).trim()) { await docker(['start', C.traefik]); log('Traefik was stopped: started again'); }
+}
+
 async function boucle() {
   log(`Hostrae agent started (Core: ${C.core}, runtime: ${C.runtime})`);
+  await relancerTraefik().catch((e) => log('Traefik:', e.message));
   for (;;) { try { await core('POST', '/api/agent/startup'); break; } catch (e) { log('Core unreachable:', e.message); await dormir(10000); } }
   await reprendreTout();
   await nettoyerReseaux().catch((e) => log('Networks:', e.message));

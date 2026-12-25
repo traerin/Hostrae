@@ -35,6 +35,7 @@ printf '%s' 'YOUR PASSWORD' | docker compose exec -T api node dist/cli.js create
 ## Runtime
 
 Install Docker and [gVisor](https://gvisor.dev/docs/user_guide/install/). `docker run --rm --runtime=runsc hello-world` must work.
+In a virtual machine, choose a CPU type that offers x86-64-v2 or newer (Proxmox: `x86-64-v2-AES`), otherwise programs such as `sharp` refuse to start.
 
 **Traefik**, in `/opt/hostrae/runtime/compose.yaml`. Replace `10.0.0.10` (Runtime) and `10.0.0.30` (your reverse proxy):
 

@@ -6,6 +6,8 @@ One server, one command. Everything runs on it: the interface, the database, the
 
 - A **dedicated** server or virtual machine, with nothing else on it: Debian 12 or newer, Ubuntu 22.04 or newer, x86-64 or ARM64.
   Not an LXC or OpenVZ container: gVisor needs a real or virtual machine.
+- In a virtual machine, a CPU type that offers x86-64-v2 or newer (Proxmox: `x86-64-v2-AES` or `host`). With an older type, programs such as `sharp`
+  refuse to start.
 - 2 GB of memory (4 GB advised), 2 processor cores, 20 GB of disk (more for your sites).
 - Ports **80 and 443** open to the Internet, and used by nothing else.
 - A domain name with two DNS records leading to the server's public address:

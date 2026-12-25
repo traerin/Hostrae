@@ -499,3 +499,10 @@ construction et de l'administration.
 - 030.1 : étapes annoncées avant l'ajout, nuage gris pour les domaines gérés chez Cloudflare, enregistrement à supprimer après un retrait ; « Vérifier maintenant »
   aussi sur un domaine actif, avec la date du dernier contrôle. Un nom effacé à la main chez Cloudflare est recréé.
 - 030.2 : aide au choix du mode, où trouver l'identifiant de zone et le jeton, lien vers le guide, étapes propres à `install.sh` ou à son propre reverse proxy.
+
+## Redémarrage de Runtime (030.3)
+
+- Défaut présent depuis la 024 : l'agent demandait à Traefik de rouvrir son journal par `docker kill --signal USR1`. Docker note alors le conteneur comme arrêté
+  volontairement, et `unless-stopped` ne le relance plus au démarrage de la machine : tous les sites étaient coupés. Le signal passe maintenant par
+  `docker exec`, et l'agent relance Traefik à son propre démarrage s'il le trouve arrêté.
+- `install.sh` avertit si le processeur ne montre pas x86-64-v2 (VM Proxmox sans type de processeur) : `sharp` ne démarre pas.
