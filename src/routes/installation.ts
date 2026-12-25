@@ -2,13 +2,14 @@
 import type { FastifyInstance } from 'fastify';
 import { roles } from '../auth.js';
 import { appliquer } from '../configuration.js';
+import { compterDomaines } from '../domaines.js';
 import { enregistrerInstallation, etatInstallation, fuseauValable, IPV4, sitesAAppliquer, type Changements } from '../installation.js';
 import { journaliser } from '../journal.js';
 import { codesLangues, langueConnue, tr } from '../langue.js';
 
 const SUPER = roles('super_admin');
 export default async function routesInstallation(app: FastifyInstance) {
-  app.get('/api/admin/installation', { preHandler: SUPER }, async () => ({ ...etatInstallation(), langues: codesLangues(), a_appliquer: await sitesAAppliquer() }));
+  app.get('/api/admin/installation', { preHandler: SUPER }, async () => ({ ...etatInstallation(), domaines_nombre: await compterDomaines(), langues: codesLangues(), a_appliquer: await sitesAAppliquer() }));
 
   app.patch('/api/admin/installation', {
     preHandler: SUPER, config: { rateLimit: { max: 30, timeWindow: '10 minutes' } },
@@ -22,6 +23,7 @@ export default async function routesInstallation(app: FastifyInstance) {
             type: 'object', additionalProperties: false, required: ['actif'],
             properties: { actif: { type: 'boolean' }, zone: { type: 'string', pattern: '^[0-9a-zA-Z_-]{1,64}$' }, jeton: { type: 'string', maxLength: 200, pattern: '^[\\x21-\\x7e]+$' } }
           },
+          domaines: { type: 'object', additionalProperties: false, required: ['mode'], properties: { mode: { enum: ['', 'cloudflare', 'direct'] }, cible: { type: 'string', pattern: '^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$' } } },
           dockerfile: { type: 'boolean' }, dns: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', maxLength: 15 } }
         }
       }

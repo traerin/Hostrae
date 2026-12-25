@@ -1339,16 +1339,25 @@ async function lireTraefik() {
   }
   return { actif, fichier: (c.Config.Cmd ?? []).some((x) => /^--accesslog\.filepath=/i.test(x)) && (c.Mounts ?? []).some((m) => m.Source === C.journalTraefik) };
 }
-async function ecrireLimites({ domaine, limites }, enMarche) {
+// Noms de domaine des utilisateurs (030) : même route que l'adresse du site. Avec une adresse principale, les autres y renvoient.
+const NOM_DOMAINE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+async function ecrireLimites({ domaine, limites, domaines = {} }, enMarche) {
   if (!domaine || !/^[a-z0-9.-]+$/i.test(domaine) || !limites || !existsSync(C.dossierTraefik)) return;
   const routers = {}; const middlewares = {};
   for (const nom of enMarche.filter((x) => NOM_SITE.test(x)).sort()) {
-    const n = Math.floor(Number(limites[nom]));
-    if (!(n > 0)) continue;
-    routers[`limite-${nom}`] = { rule: `Host(\`${nom}.${domaine}\`)`, entryPoints: ['web'], priority: 100000, middlewares: [`limite-${nom}`], service: `site-${nom}@docker` };
-    middlewares[`limite-${nom}`] = { rateLimit: { average: n, burst: n * 4, sourceCriterion: { ipStrategy: { depth: 1 } } } };
+    const n = Math.floor(Number(limites[nom])); const propre = `${nom}.${domaine}`;
+    const ajoutes = (Array.isArray(domaines[nom]?.noms) ? domaines[nom].noms : []).filter((x) => NOM_DOMAINE.test(x) && x !== domaine && !x.endsWith(`.${domaine}`));
+    if (!(n > 0) && !ajoutes.length) continue;
+    const principal = ajoutes.includes(domaines[nom]?.principal) ? domaines[nom].principal : null; const tous = [propre, ...ajoutes]; const regle = (l) => l.map((x) => `Host(\`${x}\`)`).join(' || ');
+    const cle = n > 0 ? `limite-${nom}` : `domaine-${nom}`;
+    routers[cle] = { rule: regle(principal ? [principal] : tous), entryPoints: ['web'], priority: 100000, ...(n > 0 ? { middlewares: [cle] } : {}), service: `site-${nom}@docker` };
+    if (principal) {
+      routers[`renvoi-${nom}`] = { rule: regle(tous.filter((x) => x !== principal)), entryPoints: ['web'], priority: 100001, middlewares: [`renvoi-${nom}`], service: `site-${nom}@docker` };
+      middlewares[`renvoi-${nom}`] = { redirectRegex: { regex: '^https?://[^/]+(.*)', replacement: `https://${principal}\${1}`, permanent: false } };
+    }
+    if (n > 0) middlewares[cle] = { rateLimit: { average: n, burst: n * 4, sourceCriterion: { ipStrategy: { depth: 1 } } } };
   }
-  const texte = `${JSON.stringify(Object.keys(routers).length ? { http: { routers, middlewares } } : {}, null, 1)}\n`; // du JSON est aussi du YAML
+  const texte = `${JSON.stringify(Object.keys(routers).length ? { http: { routers, ...(Object.keys(middlewares).length ? { middlewares } : {}) } } : {}, null, 1)}\n`; // du JSON est aussi du YAML
   if (texte === limitesEcrites) return;
   const f = path.join(C.dossierTraefik, 'limites.yml');
   await writeFile(`${f}.tmp`, texte, { mode: 0o644 }); await rename(`${f}.tmp`, f);
@@ -1379,7 +1388,7 @@ async function compterRequetes(fichier) {
   for await (const l of lignes) {
     if (!l.includes('"RouterName"')) continue;
     let x; try { x = JSON.parse(l); } catch { continue; }
-    const nom = /^(?:limite-(.+)@file|site-(.+)@docker)$/.exec(x.RouterName)?.slice(1).find(Boolean);
+    const nom = /^(?:(?:limite|domaine)-(.+)@file|site-(.+)@docker)$/.exec(x.RouterName)?.slice(1).find(Boolean);
     if (!nom || !NOM_SITE.test(nom)) continue;
     const adresse = String(x.ClientHost ?? '').split(',').pop().trim();
     const statut = Number(x.DownstreamStatus ?? 429);
@@ -1412,7 +1421,7 @@ async function envoyerEtat() {
   try { const t = await lireTraefik(); protection = t.actif; comptage = t.actif && t.fichier; if (protection) await compterRequetes(t.fichier); } catch (e) { log('Limits and visits:', e.message); }
   const refus = [...refusEnAttente].slice(0, 1000).map(([nom, s]) => { const [a] = [...s.adresses].sort((x, y) => y[1] - x[1]); return { nom, nombre: s.nombre, ...(a ? { adresse: a[0], adresse_nombre: a[1] } : {}) }; });
   const visites = [...visitesEnAttente].slice(0, 1000).map(([nom, nombre]) => ({ nom, nombre }));
-  const r = await core('POST', '/api/agent/status', { sites, protection, comptage, refus, visites, reglages: { dockerfile: C.dockerfile, dns: C.dns } });
+  const r = await core('POST', '/api/agent/status', { sites, protection, comptage, domaines: true, refus, visites, reglages: { dockerfile: C.dockerfile, dns: C.dns } });
   // Réglés dans l'interface (026) : l'emportent sur agent.env. Les DNS valent pour les sites mis en ligne ensuite.
   if (typeof r?.reglages?.dockerfile === 'boolean') C.dockerfile = r.reglages.dockerfile;
   if (Array.isArray(r?.reglages?.dns) && r.reglages.dns.length && r.reglages.dns.every((x) => /^[\d.]{7,15}$/.test(x))) C.dns = r.reglages.dns;

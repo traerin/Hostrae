@@ -3,6 +3,7 @@
 // ce qui est nécessaire au démarrage ou protège l'accès (domaine, adresse, base, jeton de l'agent, reverse proxy).
 import { config } from './config.js';
 import { db } from './db.js';
+import { manque, preparerCloudflare } from './domaines.js';
 import { definirLangueDefaut, LANGUE_DEFAUT, tr } from './langue.js';
 import { journaliser } from './journal.js';
 import { chiffrer, dechiffrer } from './secrets.js';
@@ -11,6 +12,7 @@ export interface ReglagesAgent { dockerfile: boolean; dns: string[] }
 export interface Changements {
   fuseau?: string; langue?: string; envoi_max_mo?: number; versions?: number;
   cloudflare?: { actif: boolean; zone?: string; jeton?: string }; dockerfile?: boolean; dns?: string[];
+  domaines?: { mode: '' | 'cloudflare' | 'direct'; cible?: string };
 }
 
 async function lus(): Promise<Record<string, string>> {
@@ -40,6 +42,7 @@ export async function chargerInstallation(): Promise<void> {
     let jeton = ''; try { jeton = dechiffrer(r.cloudflare_jeton ?? ''); } catch { /* à ressaisir */ }
     Object.assign(config.cloudflare, { zoneId: r.cloudflare_zone ?? '', jeton });
   }
+  config.domaines.mode = r.domaines === 'cloudflare' || r.domaines === 'direct' ? r.domaines : ''; if (r.domaines_cible) config.domaines.cible = r.domaines_cible;
   agentVoulu = { ...(r.dockerfile ? { dockerfile: r.dockerfile === '1' } : {}), ...(r.dns ? { dns: r.dns.split(',') } : {}) };
 }
 
@@ -66,6 +69,7 @@ export function etatInstallation() {
   return {
     domaine: config.domaineSites, adresse: config.urlPublique, fuseau: config.fuseau, langue: LANGUE_DEFAUT, envoi_max_mo: config.envoiMaxMo, versions: config.versionsConservees,
     cloudflare: { actif: !!(config.cloudflare.zoneId || config.cloudflare.jeton), zone: config.cloudflare.zoneId, jeton_defini: !!config.cloudflare.jeton },
+    domaines: { mode: config.domaines.mode, cible: config.domaines.cible, max: config.domaines.max, manque: config.domaines.mode ? manque() : null },
     agent: agentActuel ? { ...agentActuel, ...agentVoulu } : null
   };
 }
@@ -94,6 +98,11 @@ export async function enregistrerInstallation(b: Changements): Promise<string | 
     const probleme = await essayerCloudflare(zone, jeton); if (probleme) return probleme;
     await poser('cloudflare_zone', zone); await poser('cloudflare_jeton', chiffrer(jeton)); await poser('cloudflare', '1');
   } else if (b.cloudflare) { await poser('cloudflare', '0'); await poser('cloudflare_jeton', ''); }
+  if (b.domaines) {
+    const cible = b.domaines.cible ?? config.domaines.cible;
+    if (b.domaines.mode === 'cloudflare') { const probleme = await preparerCloudflare(cible); if (probleme) return probleme; await poser('domaines_cible', cible); }
+    await poser('domaines', b.domaines.mode);
+  }
   if (b.fuseau) await poser('fuseau', b.fuseau);
   if (b.langue) await poser('langue', b.langue);
   if (b.envoi_max_mo) await poser('envoi_max_mo', String(b.envoi_max_mo));

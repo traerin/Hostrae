@@ -1,3 +1,4 @@
+import { domainesDuSite, manque, PAR_SITE } from '../domaines.js';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { cartesDe, CONTENUS, COULEURS, dossierImages, imageCarte, visitesComptees, visitesDe } from '../cartes.js';
 import { tr, libelleSource } from '../langue.js';
@@ -80,7 +81,7 @@ export default async function routesSites(app: FastifyInstance) {
         effectif: await effectif(s, await dossierPublie(s)), versions: VERSIONS
       },
       config_a_appliquer: await configAAppliquer(s.id), base_prete: ((await db.query("SELECT 1 FROM site_bases WHERE site_id = ? AND statut = 'prete'", [s.id]))[0] as unknown[]).length > 0, dossiers_a_publier: await dossiersAPublier(s),
-      suspension: await infoSuspensions(req.utilisateur!, s.id), disque: await resumeDisque(s.espace_id, s.disque_go), alias: (await aliasDe(s.id)) ?? null,
+      suspension: await infoSuspensions(req.utilisateur!, s.id), disque: await resumeDisque(s.espace_id, s.disque_go), alias: (await aliasDe(s.id)) ?? null, domaines: { actif: !!config.domaines.mode, manque: config.domaines.mode ? manque() : null, max: PAR_SITE, liste: await domainesDuSite(s.id, s.nom) },
       requetes: { site: s.limite_requetes, generale: await limiteGenerale() },
       carte: (await cartesDe(req.utilisateur!.id, [s.id])).get(s.id), visites: (await visitesDe([s.id], 30)).get(s.id), comptage: visitesComptees(),
       adresse: `https://${s.nom}.${config.domaineSites}`, acces: ok.a, espace_actif: s.espace_statut === 'actif', deploiements: versions,

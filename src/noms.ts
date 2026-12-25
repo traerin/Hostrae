@@ -26,6 +26,7 @@ export async function verifierNom(nomBrut: string): Promise<Verdict> {
     return { disponible: false, raison: tr('names.invalid_format_3_to_40_characters_lowercase') };
   }
   if (`${nom}.${config.domaineSites}` === new URL(config.urlPublique).hostname) return { disponible: false, raison: tr('names.this_name_is_reserved') }; // Hostrae lui-même
+  if (nom === config.domaines.cible) return { disponible: false, raison: tr('names.this_name_is_reserved') }; // origine des noms de domaine
   if (NOM_APERCU.test(nom)) return { disponible: false, raison: tr('names.this_name_is_reserved') }; // adresses des aperçus
   const [res] = await db.query('SELECT nom FROM noms_reserves WHERE nom = ?', [nom]);
   if ((res as unknown[]).length) return { disponible: false, raison: tr('names.this_name_is_reserved') };

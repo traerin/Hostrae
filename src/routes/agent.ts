@@ -13,6 +13,7 @@ import path from 'node:path';
 import { db } from '../db.js';
 import { apercuDeTache, archiveApercu, finApercu, noterJournal, retirerInconnus } from '../apercu.js';
 import { noterReglagesAgent, reglagesPourAgent, type ReglagesAgent } from '../installation.js';
+import { noterAgentDomaines } from '../domaines.js';
 import { enregistrerRefus, limitesPourAgent, noterProtection, type Refus } from '../protection.js';
 import { config } from '../config.js';
 import { dossierSauvegarde, finRestauration, LIBRE_MIN, PIECE, placeLibre, terminer } from '../sauvegardes.js';
@@ -258,7 +259,7 @@ export default async function routesAgent(app: FastifyInstance) {
             type: 'array', maxItems: 1000,
             items: { type: 'object', required: ['nom', 'enMarche'], properties: { nom: { type: 'string', maxLength: 40 }, enMarche: { type: 'boolean' }, repond: { type: 'boolean' }, detail: { type: 'string', maxLength: 255 } } }
           },
-          protection: { type: 'boolean' }, comptage: { type: 'boolean' },
+          protection: { type: 'boolean' }, comptage: { type: 'boolean' }, domaines: { type: 'boolean' },
           reglages: { type: 'object', additionalProperties: false, required: ['dockerfile', 'dns'], properties: { dockerfile: { type: 'boolean' }, dns: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 15 } } } },
           visites: { type: 'array', maxItems: 1000, items: { type: 'object', required: ['nom', 'nombre'], properties: { nom: { type: 'string', maxLength: 40 }, nombre: { type: 'integer', minimum: 1, maximum: 4000000 } } } },
           refus: {
@@ -270,7 +271,7 @@ export default async function routesAgent(app: FastifyInstance) {
     }
   }, async (req) => {
     const { sites, protection, refus, comptage, visites, reglages } = req.body as { reglages?: ReglagesAgent; comptage?: boolean; visites?: { nom: string; nombre: number }[]; sites: { nom: string; enMarche: boolean; repond?: boolean; detail?: string }[]; protection?: boolean; refus?: Refus[] };
-    noterProtection(protection); noterComptage(comptage); noterReglagesAgent(reglages);
+    noterAgentDomaines((req.body as { domaines?: boolean }).domaines); noterProtection(protection); noterComptage(comptage); noterReglagesAgent(reglages);
     if (visites?.length) await enregistrerVisites(visites);
     if (refus?.length) await enregistrerRefus(refus);
     await retirerInconnus(sites.map((s) => s.nom));

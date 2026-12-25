@@ -36,6 +36,8 @@ import { menageApercus } from './apercu.js';
 import routesInstallation from './routes/installation.js';
 import { chargerInstallation, constaterDomaine } from './installation.js';
 import routesProxy from './routes/proxy.js';
+import routesDomaines from './routes/domaines.js';
+import { suivreDomaines } from './domaines.js';
 import { menageMesures, surveiller } from './supervision.js';
 import { preparerSecrets } from './secrets.js';
 import { preparerGit } from './git.js';
@@ -194,6 +196,7 @@ async function demarrer(): Promise<void> {
   await app.register(routesVolumes);
   await app.register(routesSupervision);
   await app.register(routesProxy);
+  await app.register(routesDomaines);
   await app.register(routesInstallation);
   await app.register(routesApercu);
 
@@ -209,6 +212,7 @@ async function demarrer(): Promise<void> {
   await menage().catch((e) => app.log.warn(e, 'file cleanup'));
   setInterval(() => { menageTransferts().catch(() => {}); menageAlias().catch(() => {}); menageSauvegardes().catch((e) => app.log.warn(e, 'backup cleanup')); }, 600 * 1000).unref();
   setInterval(() => { menageApercus().catch((e) => app.log.warn(e, 'preview cleanup')); }, 60 * 1000).unref();
+  setInterval(() => { suivreDomaines().catch((e) => app.log.warn(e, 'custom domains')); }, Number(process.env.DOMAINS_MS ?? 60000)).unref();
   setInterval(() => { planifier(app.log).catch((e) => app.log.error(e, 'nightly backups')); }, 60 * 1000).unref();
   setInterval(() => { surveiller(app.log).catch((e) => app.log.error(e, 'monitoring')); }, Number(process.env.SURVEILLANCE_MS ?? 60000)).unref();
   setInterval(() => { menageMesures().catch(() => {}); menageVisites().catch(() => {}); }, 3600 * 1000).unref();

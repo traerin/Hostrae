@@ -51,6 +51,8 @@ export const config = {
     zoneId: lire('CLOUDFLARE_ZONE_ID') ?? '',
     api: process.env.CLOUDFLARE_API_URL ?? 'https://api.cloudflare.com/client/v4'
   },
+  // Noms de domaine des utilisateurs (réglés dans l'interface) : '' = désactivé, « cloudflare » ou « direct ».
+  domaines: { mode: '' as '' | 'cloudflare' | 'direct', cible: 'domains', max: nombre('CUSTOM_DOMAINS_MAX', 100), dns: (process.env.DNS_CHECK_URL ?? 'https://cloudflare-dns.com/dns-query,https://1.1.1.1/dns-query,https://dns.google/resolve').split(',') },
   // Jeton partagé avec l'agent de Runtime (vide = agent désactivé).
   agentToken: process.env.AGENT_TOKEN ?? '',
   dossierArchives: process.env.ARCHIVES_DIR ?? '/app/archives',

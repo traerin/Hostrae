@@ -483,3 +483,19 @@ construction et de l'administration.
 - 029.2 : la supervision liste tous les sites (avant, seulement ceux mesurés depuis un quart d'heure) et nomme les propriétaires ; sur téléphone, le menu de l'administration est en bas.
 - 029.3 : mini-courbes de charge et de trafic (24 h) sur chaque ligne de la supervision ; échelle propre à chaque site, avec un plancher (10 % et 100 Ko par demi-heure).
 - 029.4 : recherche, filtres par état et 20 lignes au départ pour les listes de sites de l'administration (`listeDeSites`), au-delà de 10 sites ; plus de limite à 500.
+
+## Noms de domaine des utilisateurs (livraison 030)
+
+- `src/domaines.ts`, table `domaines`. Le propriétaire ajoute `www.align.com` dans les réglages de son site et crée un CNAME vers `align.<domaine>`.
+  Ce CNAME nomme le site : c'est la preuve. À défaut (domaine nu, CNAME caché), un TXT `_hostrae.<domaine>`. Rien n'est demandé à Cloudflare avant.
+- Deux sites peuvent attendre le même domaine ; seul celui que le DNS nomme l'obtient. Changer le CNAME et vérifier suffit à changer de site.
+- Mode `cloudflare` : « custom hostname » avec `custom_origin_server` = `domains.<domaine>`. Cloudflare se présente au proxy avec ce nom (couvert par le
+  certificat `*.<domaine>`) et garde le domaine du visiteur dans `Host`. Mode `direct` : certificat à la demande par le Caddy fourni.
+- Lecture du DNS par HTTPS (`DNS_CHECK_URL`). Suivi : chaque minute la première heure, puis 10 minutes, puis chaque heure, abandon à 14 jours. Actif : une fois par jour.
+- Supprimer un site ne laisse rien chez Cloudflare : la ligne reste sans site, et le suivi la retire.
+- Agent : une seule route par site pour toutes ses adresses (limite et visites comptées ensemble), écrite dans `limites.yml`. Renvoi temporaire (302/307) vers
+  l'adresse principale, jamais permanent : un navigateur le garderait en mémoire après un changement d'avis.
+- 100 domaines par installation (`CUSTOM_DOMAINS_MAX`), pour ne jamais être facturé ; 5 par site.
+- 030.1 : étapes annoncées avant l'ajout, nuage gris pour les domaines gérés chez Cloudflare, enregistrement à supprimer après un retrait ; « Vérifier maintenant »
+  aussi sur un domaine actif, avec la date du dernier contrôle. Un nom effacé à la main chez Cloudflare est recréé.
+- 030.2 : aide au choix du mode, où trouver l'identifiant de zone et le jeton, lien vers le guide, étapes propres à `install.sh` ou à son propre reverse proxy.

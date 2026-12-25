@@ -540,3 +540,15 @@ form>.erreur:empty{display:none}.bandeau.brouillon>button:last-child{margin-left
 /* Pas de trait sous la dernière ligne d'une liste, y compris sous sa première cellule (029.5) */
 tbody tr:last-child>th,tbody tr:last-child>td{border-bottom:0}
 @media(max-width:700px){.en-liste tbody tr:last-child,.table-invitations tbody tr:last-child{border-bottom:0}}
+
+/* Noms de domaine (livraison 030) */
+.liste-domaines{list-style:none;margin:0 0 1rem;padding:0;display:grid;gap:1rem}
+.domaines .formulaire,.domaines form{margin-top:1.2rem}
+.domaine{border-top:1px solid var(--bord);padding-top:1rem;display:grid;gap:.7rem}.domaine p{margin:0}.domaine .actions{margin:0}
+.domaine>div:not(.domaine-tete,.actions){display:grid;gap:.7rem}
+.domaine-tete{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;overflow-wrap:anywhere}
+.dns{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:.6rem 1rem}.dns-champ{display:grid;gap:.2rem;align-content:start}
+.dns .ligne-code{min-height:2.6rem}.dns .code-ligne{flex:1;min-width:0;overflow-wrap:anywhere;white-space:normal}
+.domaine details .dns{margin-top:.6rem}.domaine details summary{cursor:pointer}
+.etapes-domaines{margin:0;padding-left:1.3rem;display:grid;gap:.5rem}
+@media(max-width:760px){.dns{grid-template-columns:minmax(0,1fr)}}

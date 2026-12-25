@@ -10,6 +10,7 @@ the server. You keep control of the machine.
 - **Sites from anything**: files uploaded in the browser, a GitHub repository, a Docker image, a Dockerfile or a `compose.yaml`. PHP and Node.js are detected
   and built for you.
 - **Draft, then publish**: nothing changes online until you click Publish. Every version is kept, and any of them can go back online.
+- **Own domain names**: each owner puts `www.their-domain.org` on their site by themselves; Hostrae checks the DNS and the certificate follows.
 - **Preview**: open your unpublished changes at a private, temporary address, with a copy of the database, before you publish.
 - **File explorer and code editor** in the browser, with syntax highlighting.
 - **MariaDB databases**, environment variables stored encrypted, persistent folders and volumes, with export and import.
@@ -70,6 +71,7 @@ The project started in French: the interface and documentation are in English, b
 - [Install, update and back up](docs/install.md)
 - [Two machines, or your own reverse proxy](docs/two-machines.md)
 - [Changing the domain](docs/domain.md)
+- [Users' own domain names](docs/custom-domains.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## Licence

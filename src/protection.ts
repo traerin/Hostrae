@@ -2,6 +2,7 @@
 // dans le fichier que Traefik relit tout seul, et renvoie le nombre de requêtes refusées.
 import { config } from './config.js';
 import { db } from './db.js';
+import { domainesPourAgent } from './domaines.js';
 
 export const REQUETES_MAX = 10000;
 export interface Refus { nom: string; nombre: number; adresse?: string; adresse_nombre?: number }
@@ -16,10 +17,10 @@ export async function limiteGenerale(): Promise<number> {
 }
 
 // Ce que l'agent doit appliquer : 0 (aucune limite) n'est pas envoyé.
-export async function limitesPourAgent(): Promise<{ domaine: string; limites: Record<string, number> }> {
+export async function limitesPourAgent(): Promise<{ domaine: string; limites: Record<string, number>; domaines: Record<string, { noms: string[]; principal?: string }> }> {
   const g = await limiteGenerale();
   const [l] = await db.query('SELECT nom, COALESCE(limite_requetes, ?) AS n FROM sites WHERE deploiement_actif IS NOT NULL', [g]);
-  return { domaine: config.domaineSites, limites: Object.fromEntries((l as { nom: string; n: number }[]).map((x) => [x.nom, Number(x.n)] as const).filter(([, n]) => n > 0)) };
+  return { domaine: config.domaineSites, domaines: await domainesPourAgent(), limites: Object.fromEntries((l as { nom: string; n: number }[]).map((x) => [x.nom, Number(x.n)] as const).filter(([, n]) => n > 0)) };
 }
 
 export async function enregistrerRefus(refus: Refus[]): Promise<void> {

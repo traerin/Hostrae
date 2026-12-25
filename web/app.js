@@ -795,6 +795,7 @@ async function pageSite(siteId, onglet) {
   const onglets = ONGLETS[s.source] || ONGLETS.fichiers;
   if (!onglets.some(([c]) => c === onglet)) onglet = onglets[0][0];
   const gere = d.acces !== 'collaborateur';
+  const domainePrincipal = d.domaines?.liste.find((l) => l.principal && l.statut === 'actif')?.domaine; const publique = domainePrincipal ? `https://${domainePrincipal}` : d.adresse;
   const actif = d.deploiements.find((x) => x.actif);
   if (onglet !== 'files') suivreSite(siteId, signature(d), delaiSuivi(d));
 
@@ -804,10 +805,10 @@ async function pageSite(siteId, onglet) {
       d.acces === 'collaborateur' && tr('site.shared_by_x', d.proprietaire.nom)),
     h('section', { class: `heros teinte-${d.carte.couleur}` },
       h('div', { class: 'heros-texte' },
-        h('div', {}, h('h1', {}, s.nom), h('p', { class: 'heros-adresse' }, d.adresse.replace('https://', ''))),
+        h('div', {}, h('h1', {}, s.nom), h('p', { class: 'heros-adresse' }, publique.replace('https://', ''))),
         h('p', {}, h('strong', {}, texteEtat(s)), h('br'), tr('site.source_x_x_x', SOURCES[s.source], actif?.environnement ? ` · ${actif.environnement}` : '', infoVersion)),
         h('div', { class: 'actions' }, interrupteurSite(s, d.espace_actif && !d.suspension?.site?.active),
-          s.statut === 'en_ligne' && h('a', { class: 'bouton noir', href: d.adresse, target: '_blank', rel: 'noopener' }, tr('site.open_the_site')),
+          s.statut === 'en_ligne' && h('a', { class: 'bouton noir', href: publique, target: '_blank', rel: 'noopener' }, tr('site.open_the_site')),
           d.suspension?.site?.peut_suspendre && h('button', { type: 'button', class: 'voile', onclick: async () => {
             try { if (await suspendre('site', siteId, d.adresse.replace('https://', ''))) setTimeout(routeur, 600); } catch (e) { notifier(e.message, true); }
           } }, tr('site.suspend')))),
@@ -835,7 +836,7 @@ async function pageSite(siteId, onglet) {
   else if (onglet === 'volumes') corps = await ongletVolumes(d);
   else if (onglet === 'backups') corps = await ongletSauvegardes(d);
   else if (onglet === 'database') corps = await ongletBdd(d);
-  else corps = h('div', { class: 'pile' }, blocAdresse(d), blocApparence(d), ongletReglages(d, gere));
+  else corps = h('div', { class: 'pile' }, blocAdresse(d), blocDomaines(d), blocApparence(d), ongletReglages(d, gere));
   return [entete, barre, corps];
 }
 
@@ -1697,11 +1698,55 @@ function blocAdresse(d) {
       h('p', { class: 'doux petit' }, tr('site.the_site_is_restarted_under_its_new'))
     ], tr('files.rename'), async (f) => {
       const n = f.get('nom');
-      if (!await confirmer(tr('site.rename_to_x_x', n, domaine), d.site.deploiement_actif ? tr('site.the_site_will_be_unavailable_for_a') : tr('site.the_site_isnt_online_yet_only_its'), tr('files.rename'), false)) return;
+      const aSuivre = d.domaines?.liste.length ? ` ${tr('domains.after_renaming_update_the_record_x', `${n}.${domaine}`)}` : '';
+      if (!await confirmer(tr('site.rename_to_x_x', n, domaine), (d.site.deploiement_actif ? tr('site.the_site_will_be_unavailable_for_a') : tr('site.the_site_isnt_online_yet_only_its')) + aSuivre, tr('files.rename'), false)) return;
       const r = await api('POST', `/api/sites/${s.id}/rename`, { nom: n });
       notifier(tr('site.site_renamed_x_x', r.nom, domaine));
       routeur();
     }));
+}
+
+// ---------- Noms de domaine (livraison 030) ----------
+const ETATS_DOMAINE = { dns: ['deploiement', tr('domains.waiting_for_dns')], certificat: ['deploiement', tr('domains.certificate_being_created')], actif: ['en_ligne', tr('domains.active')], erreur: ['erreur', tr('domains.to_fix')] };
+function ligneEnregistrement(e) {
+  const valeur = (libelle, texte, copiable) => h('div', { class: 'dns-champ' }, h('span', { class: 'doux petit' }, libelle), h('div', { class: 'ligne-code' }, h('code', { class: 'code-ligne' }, texte),
+    copiable && h('button', { type: 'button', 'aria-label': `${tr('git.copy')} ${texte}`, onclick: async (ev) => { const b = ev.currentTarget; try { await navigator.clipboard.writeText(texte); b.textContent = tr('git.copied'); setTimeout(() => { b.textContent = tr('git.copy'); }, 2000); } catch { notifier(texte); } } }, tr('git.copy'))));
+  return h('div', { class: 'dns' }, valeur(tr('domains.record_type'), e.type), valeur(tr('domains.record_name'), e.nom, true), valeur(tr('domains.record_target'), e.valeur, true));
+}
+function blocDomaines(d) {
+  const x = d.domaines; const s = d.site; const gere = d.acces !== 'collaborateur';
+  if (!x || (!x.actif && !x.liste.length) || (!gere && !x.liste.length)) return null;
+  const essayer = async (f, bouton) => { if (bouton) bouton.disabled = true; try { await f(); routeur(); } catch (e) { notifier(e.message, true); if (bouton) bouton.disabled = false; } };
+  const principal = x.liste.find((l) => l.principal); const actifs = x.liste.filter((l) => l.statut === 'actif');
+  const ligne = (l) => {
+    const [classe, texte] = ETATS_DOMAINE[l.statut];
+    return h('li', { class: 'domaine' },
+      h('div', { class: 'domaine-tete' }, l.statut === 'actif' ? h('a', { href: `https://${l.domaine}`, target: '_blank', rel: 'noopener' }, h('strong', {}, l.domaine)) : h('strong', {}, l.domaine), h('span', { class: `pastille etat-${classe}` }, texte)),
+      l.message && h('p', { class: l.statut === 'erreur' ? 'erreur' : 'doux' }, l.message),
+      l.statut === 'actif' && !l.message && h('p', { class: 'doux petit' }, tr('domains.works_last_checked_x', date(l.verifie_le || l.actif_le))),
+      l.statut === 'certificat' && h('p', { class: 'doux' }, tr('domains.record_found_certificate_takes_minutes')),
+      ['dns', 'erreur'].includes(l.statut) && h('div', {}, h('p', {}, tr('domains.create_this_record_where_you_bought_x', l.domaine)), ligneEnregistrement(l.cname),
+        h('p', { class: 'doux petit' }, tr('domains.only_the_beginning_x', l.debut)),
+        h('p', { class: 'doux petit' }, tr('domains.cloudflare_grey_cloud')),
+        l.nu && h('p', { class: 'bandeau info' }, tr('domains.bare_domain_advice_x', `www.${l.domaine}`)),
+        h('details', {}, h('summary', {}, tr('domains.cname_not_seen')), h('p', { class: 'doux petit' }, tr('domains.add_this_txt_record')), ligneEnregistrement(l.txt)),
+        h('p', { class: 'doux petit' }, tr('domains.checked_automatically'))),
+      gere && h('div', { class: 'actions' },
+        h('button', { type: 'button', class: l.statut !== 'actif' && 'principal', onclick: (ev) => essayer(async () => { await api('POST', `/api/sites/${s.id}/domains/${l.id}/check`); notifier(tr('domains.x_checked', l.domaine)); }, ev.currentTarget) }, tr('domains.check_now')),
+        h('button', { type: 'button', onclick: async () => {
+          if (await confirmer(tr('domains.remove_x', l.domaine), `${tr('domains.visitors_will_no_longer_reach')} ${tr('domains.then_delete_the_record')}`, tr('share.remove'))) essayer(() => api('DELETE', `/api/sites/${s.id}/domains/${l.id}`));
+        } }, tr('share.remove'))));
+  };
+  const choixPrincipal = gere && actifs.length > 0 && h('label', { for: 'domaine-principal' }, tr('domains.main_address'),
+    h('select', { id: 'domaine-principal', onchange: (ev) => { const v = ev.target.value; essayer(async () => { await api('PUT', `/api/sites/${s.id}/main-domain`, { domaine: v ? Number(v) : null }); notifier(tr('domains.saved_within_a_minute')); }); } },
+      h('option', { value: '', selected: !principal }, tr('domains.no_redirect_each_address_answers')), actifs.map((l) => h('option', { value: l.id, selected: l.principal }, tr('domains.x_the_others_redirect', l.domaine)))));
+  return h('section', { class: 'carte domaines' }, h('h2', { class: 'sans-marge' }, tr('domains.domain_name')),
+    h('p', { class: 'doux' }, tr('domains.use_your_own_domain_x', d.adresse.replace('https://', ''))),
+    gere && !x.liste.length && !x.manque && h('ol', { class: 'etapes-domaines' }, h('li', {}, tr('domains.how_1')), h('li', {}, tr('domains.how_2')), h('li', {}, tr('domains.how_3'))),
+    x.manque && h('p', { class: 'bandeau info' }, x.manque),
+    x.liste.length > 0 && h('ul', { class: 'liste-domaines' }, x.liste.map(ligne)), choixPrincipal,
+    gere && !x.manque && x.liste.length < x.max && formulaire(champ(x.liste.length ? tr('domains.another_domain') : tr('domains.your_domain'), { name: 'domaine', required: true, maxlength: 300, placeholder: 'www.example.com', spellcheck: 'false', autocapitalize: 'none', autocomplete: 'off', inputmode: 'url' }),
+      tr('domains.add'), async (f) => { await api('POST', `/api/sites/${s.id}/domains`, { domaine: f.get('domaine') }); routeur(); }));
 }
 
 // ---------- Suspensions (livraison 014.1) ----------
@@ -2736,13 +2781,30 @@ function blocInstallation(i) {
       tr('auth.save'), envoyer(() => ({ fuseau: v('inst-fuseau'), langue: v('inst-langue'), envoi_max_mo: Number(v('inst-envoi')), versions: Number(v('inst-versions')) })))),
     h('section', { class: 'carte' }, h('div', { class: 'titre-ligne' }, h('h2', { class: 'sans-marge' }, 'Cloudflare'), h('span', { class: 'pastille' }, i.cloudflare.actif ? tr('settings.on') : tr('settings.off'))),
       h('p', { class: 'doux' }, tr('settings.optional_refuses_a_site_name_already_used')),
-      formulaire([h('label', { class: 'case' }, cf, h('span', {}, tr('settings.check_names_with_cloudflare'))), champsCf, h('p', { class: 'doux petit' }, tr('settings.token_with_read_access_checked_before_saving'))], tr('auth.save'),
+      formulaire([h('label', { class: 'case' }, cf, h('span', {}, tr('settings.check_names_with_cloudflare'))), champsCf, h('p', { class: 'doux petit' }, tr('settings.where_to_find_zone_and_token'), ' ', h('a', { href: 'https://dash.cloudflare.com/profile/api-tokens', target: '_blank', rel: 'noopener' }, tr('settings.open_cloudflare_tokens'))), h('p', { class: 'doux petit' }, tr('settings.token_with_read_access_checked_before_saving'))], tr('auth.save'),
         envoyer(() => ({ cloudflare: cf.checked ? { actif: true, zone: v('cf-zone'), ...(v('cf-jeton') ? { jeton: v('cf-jeton') } : {}) } : { actif: false } })))),
+    carteDomaines(i, envoyer),
     h('section', { class: 'carte' }, h('h2', { class: 'sans-marge' }, tr('settings.running_the_sites')),
       i.agent ? formulaire([h('label', { class: 'case' }, dockerfile, h('span', {}, tr('settings.allow_building_from_a_dockerfile'))), h('p', { class: 'doux petit' }, tr('settings.the_build_runs_inside_gvisor')),
         champ(tr('settings.dns_servers'), { id: 'inst-dns', value: i.agent.dns.join(', '), required: true, maxlength: 60, spellcheck: 'false' }), h('p', { class: 'doux petit' }, tr('settings.given_to_the_sites_applies_from_the_next'))],
       tr('auth.save'), envoyer(() => ({ dockerfile: dockerfile.checked, dns: v('inst-dns').split(/[\s,;]+/).filter(Boolean) }), tr('settings.saved_the_agent_picks_it_up')))
         : h('p', { class: 'doux' }, tr('settings.waiting_for_the_agent')))];
+}
+// Noms de domaine des utilisateurs (livraison 030) : une seule mise en service, ensuite chacun se débrouille depuis son site.
+function carteDomaines(i, envoyer) {
+  const x = i.domaines; const cible = h('input', { id: 'dom-cible', value: x.cible, required: true, minlength: 3, maxlength: 40, spellcheck: 'false', autocapitalize: 'none', autocomplete: 'off' });
+  const mode = h('select', { id: 'dom-mode', onchange: () => maj() }, [['', tr('settings.off')], ['cloudflare', tr('domains.mode_cloudflare')], ['direct', tr('domains.mode_direct')]].map(([v, l]) => h('option', { value: v, selected: v === x.mode }, l)));
+  const blocCf = h('div', { class: 'pile' }, h('p', { class: 'doux' }, tr('domains.cloudflare_steps_intro')),
+    h('ol', { class: 'etapes-domaines' }, h('li', {}, tr('domains.step_saas')), h('li', {}, tr('domains.step_record_x_x', i.domaine, new URL(i.adresse).hostname)), h('li', {}, tr('domains.step_token')), h('li', {}, tr('domains.step_proxy'))),
+    h('label', { for: 'dom-cible' }, tr('domains.record_name'), h('div', { class: 'champ-unite' }, cible, h('span', { class: 'unite' }, `.${i.domaine}`))), h('p', { class: 'doux petit' }, tr('domains.cap_x', x.max)));
+  const blocDirect = h('p', { class: 'doux' }, tr('domains.direct_explained'));
+  function maj() { blocCf.hidden = mode.value !== 'cloudflare'; cible.disabled = blocCf.hidden; blocDirect.hidden = mode.value !== 'direct'; } maj();
+  return h('section', { class: 'carte' }, h('div', { class: 'titre-ligne' }, h('h2', { class: 'sans-marge' }, tr('domains.users_domain_names')), h('span', { class: 'pastille' }, x.mode ? tr('settings.on') : tr('settings.off'))),
+    h('p', { class: 'doux' }, tr('domains.let_users_connect_their_domains')), x.manque && h('p', { class: 'bandeau info' }, x.manque),
+    x.mode && h('p', {}, tr('domains.x_connected', pluriel(i.domaines_nombre, 'unit.domain'))),
+    h('ul', { class: 'etapes-domaines' }, h('li', {}, tr('domains.choose_cloudflare')), h('li', {}, tr('domains.choose_direct'))),
+    h('p', {}, h('a', { href: 'https://github.com/traerin/hostrae/blob/main/docs/custom-domains.md', target: '_blank', rel: 'noopener' }, tr('domains.full_guide'))),
+    formulaire([h('label', { for: 'dom-mode' }, tr('domains.https_certificates'), mode), blocCf, blocDirect], tr('auth.save'), envoyer(() => ({ domaines: { mode: mode.value, ...(mode.value === 'cloudflare' ? { cible: cible.value.trim().toLowerCase() } : {}) } }))));
 }
 // Sites encore lancés avec d'anciens réglages (domaine, limites, variables…) : tout remettre en ligne d'un coup.
 function bandeauAppliquerTout(liste) {
@@ -2813,6 +2875,7 @@ const ACTIONS = {
   collaborateur_invite: tr('ui.collaborator_invited'), membre_ajoute: tr('share.collaborator_added'), membre_retire: tr('ui.collaborator_removed'), membre_modifie: tr('ui.collaborators_sites_changed'), site_volumes: tr('ui.volume_changed'),
   site_sauvegarde: tr('ui.site_backup'), site_sauvegarde_supprimee: tr('ui.backup_deleted'), site_restauration: tr('ui.site_restore'),
   site_reserve: tr('ui.site_created'), site_supprime: tr('ui.site_deleted'), site_deploiement: tr('ui.deployment'), site_source: tr('site.site_source'), site_environnement: tr('ui.site_environment'),
+  domaine_ajoute: tr('domains.domain_added'), domaine_retire: tr('domains.domain_removed'), domaine_principal: tr('domains.main_address'),
   site_apercu: tr('preview.preview'), site_depot: tr('ui.github_repository'), site_cle_deploiement: tr('ui.deploy_key'), site_webhook: tr('git.github_webhook'), fichiers_import: tr('ui.file_import')
 };
 const libelleAction = (a) => ACTIONS[a] || a.replace(/_/g, ' ');
