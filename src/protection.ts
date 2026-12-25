@@ -46,9 +46,10 @@ export async function sitesSubmerges(): Promise<{ id: number; nom: string; nombr
 // Dernières 24 heures, pour la Supervision.
 export async function refusRecents() {
   const [l] = await db.query(
-    `SELECT s.id, s.nom, SUM(r.nombre) AS nombre, MAX(r.le) AS dernier,
+    `SELECT s.id, s.nom, p.nom AS proprietaire, SUM(r.nombre) AS nombre, MAX(r.le) AS dernier,
             (SELECT x.adresse FROM refus_sites x WHERE x.site_id = s.id AND x.le > NOW() - INTERVAL 24 HOUR ORDER BY x.adresse_nombre DESC LIMIT 1) AS adresse
-       FROM refus_sites r JOIN sites s ON s.id = r.site_id WHERE r.le > NOW() - INTERVAL 24 HOUR GROUP BY s.id, s.nom ORDER BY nombre DESC LIMIT 50`);
+       FROM refus_sites r JOIN sites s ON s.id = r.site_id JOIN espaces e ON e.id = s.espace_id JOIN utilisateurs p ON p.id = e.proprietaire_id
+      WHERE r.le > NOW() - INTERVAL 24 HOUR GROUP BY s.id, s.nom, p.nom ORDER BY nombre DESC LIMIT 50`);
   return (l as Record<string, unknown>[]).map((x) => ({ ...x, nombre: Number(x.nombre) }));
 }
 

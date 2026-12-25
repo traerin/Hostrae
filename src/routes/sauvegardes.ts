@@ -70,7 +70,8 @@ export default async function routesSauvegardes(app: FastifyInstance) {
     const [t] = await db.query("SELECT COUNT(*) AS n, COALESCE(SUM(taille), 0) AS octets FROM sauvegardes WHERE statut IN ('prete','incomplete')");
     // Sites dont la sauvegarde la plus récente a échoué.
     const [e] = await db.query(
-      `SELECT s.id, s.nom, b.message, b.cree_le FROM sauvegardes b JOIN sites s ON s.id = b.site_id
+      `SELECT s.id, s.nom, p.nom AS proprietaire, b.message, b.cree_le FROM sauvegardes b JOIN sites s ON s.id = b.site_id
+         JOIN espaces e ON e.id = s.espace_id JOIN utilisateurs p ON p.id = e.proprietaire_id
         WHERE b.id = (SELECT MAX(x.id) FROM sauvegardes x WHERE x.site_id = b.site_id) AND b.statut = 'echec' ORDER BY b.cree_le DESC`);
     const x = (t as { n: number; octets: number }[])[0];
     return { heure: r.heure, fuseau: config.fuseau, max_go: r.max_go, derniere_nuit: r.derniere || null, nombre: Number(x.n), octets: Number(x.octets), libre_octets: await placeLibre(), echecs: e };

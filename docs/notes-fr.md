@@ -480,3 +480,6 @@ construction et de l'administration.
   web n'est pas repris dans le message : l'e-mail du compte le remplace. Le détail d'un échec n'est montré qu'à l'administration.
 - `src/gabarit.ts` : tous les e-mails partent en HTML et en texte simple, sans image distante (rien à débloquer, aucune ouverture suivie).
 - 029.1 : miniature des liens dans les messageries (balises `og:`, `web/partage.png`), avec un texte propre aux invitations et aux mots de passe oubliés.
+- 029.2 : la supervision liste tous les sites (avant, seulement ceux mesurés depuis un quart d'heure) et nomme les propriétaires ; sur téléphone, le menu de l'administration est en bas.
+- 029.3 : mini-courbes de charge et de trafic (24 h) sur chaque ligne de la supervision ; échelle propre à chaque site, avec un plancher (10 % et 100 Ko par demi-heure).
+- 029.4 : recherche, filtres par état et 20 lignes au départ pour les listes de sites de l'administration (`listeDeSites`), au-delà de 10 sites ; plus de limite à 500.

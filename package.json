@@ -1,6 +1,6 @@
 {
   "name": "hostrae-core",
-  "version": "0.29.1",
+  "version": "0.29.4",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "commonjs",

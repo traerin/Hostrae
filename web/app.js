@@ -198,6 +198,7 @@ function cadre(chemin, contenu, large = false) {
   const admin = chemin.startsWith('/admin');
   const lien = (href, texte, actif) => h('a', { href, class: actif ? 'actif' : '', 'aria-current': actif ? 'page' : false }, texte);
   const compte = chemin === '/account';
+  const menuAdmin = (classe) => h('nav', { class: classe, 'aria-label': tr('ui.administration_menu') }, Object.entries(PAGES_ADMIN).map(([c, p]) => lien(`#${c}`, p.titre, c === chemin || (c !== '/admin' && chemin.startsWith(`${c}/`)))));
   const bas = (href, nom, texte, actif) => h('a', { href, class: actif ? 'actif' : '', 'aria-current': actif ? 'page' : false }, ico(nom), texte);
   return [
     h('header', { class: 'entete' }, h('div', { class: 'entete-in' },
@@ -209,9 +210,9 @@ function cadre(chemin, contenu, large = false) {
         h('a', { class: `qui${compte ? ' actif' : ''}`, href: '#/account', title: tr('ui.my_account') }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, (etat.moi.nom || '?').trim().charAt(0).toUpperCase()), h('span', {}, etat.moi.nom)))
     )),
     h('main', { class: large ? 'large' : '' },
-      admin && h('nav', { class: 'onglets', 'aria-label': tr('ui.administration_menu') }, Object.entries(PAGES_ADMIN).map(([c, p]) => lien(`#${c}`, p.titre, c === chemin || (c !== '/admin' && chemin.startsWith(`${c}/`))))), contenu),
-    // Téléphone : la navigation est en bas, à portée de pouce.
-    h('nav', { class: 'menu-bas', 'aria-label': tr('ui.main_menu') }, bas('#/', 'sites', tr('ui.my_sites'), !admin && !compte), estAdmin() && bas('#/admin', 'reglages', tr('ui.administration'), admin), bas('#/account', 'compte', tr('ui.account'), compte))
+      admin && menuAdmin('onglets onglets-haut'), contenu),
+    // Téléphone : la navigation est en bas, à portée de pouce ; celle de l'administration juste au-dessus du menu principal.
+    h('div', { class: 'bas-page' }, admin && menuAdmin('onglets onglets-bas'), h('nav', { class: 'menu-bas', 'aria-label': tr('ui.main_menu') }, bas('#/', 'sites', tr('ui.my_sites'), !admin && !compte), estAdmin() && bas('#/admin', 'reglages', tr('ui.administration'), admin), bas('#/account', 'compte', tr('ui.account'), compte)))
   ];
 }
 
@@ -2358,16 +2359,49 @@ function tuile(titre, valeur, detail, lien) {
   return lien ? h('a', { class: 'tuile', href: lien }, contenu) : h('div', { class: 'tuile' }, contenu);
 }
 
+// Tous les sites (vue d'ensemble et supervision) : recherche, filtre par état, et 20 lignes au départ. La recherche et les filtres portent
+// sur la liste entière, déjà reçue : seules les lignes montrées sont dessinées. Le choix est gardé quand la page est redessinée.
+const LIGNES_SITES = 20; const vuesSites = {};
+const enTrouble = (s) => s.statut === 'erreur' || muetLongtemps(s);
+const FILTRES_SITES = [
+  ['all', tr('admin.all'), () => true],
+  ['online', tr('ui.online'), (s) => !s.suspendu && !enTrouble(s) && ['en_ligne', 'deploiement'].includes(s.statut)],
+  ['down', tr('admin.down'), (s) => !s.suspendu && enTrouble(s)],
+  ['stopped', tr('admin.stopped_or_suspended'), (s) => s.suspendu || s.statut === 'arrete'],
+  ['reserved', tr('admin.never_published'), (s) => !s.suspendu && s.statut === 'reserve']
+];
+const sansAccent = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function listeDeSites(cle, sites, entetes, ligne, classe = '') {
+  if (!sites.length) return h('p', { class: 'doux' }, tr('space.no_sites'));
+  const v = vuesSites[cle] ??= { q: '', filtre: 'all', tout: false }; const outils = sites.length > 10;
+  if (!outils) Object.assign(v, { q: '', filtre: 'all' });
+  const corps = h('tbody'); const compte = h('p', { class: 'doux petit', 'aria-live': 'polite' }); const puces = h('div', { class: 'puces', role: 'group', 'aria-label': tr('admin.filter') });
+  const autres = h('button', { type: 'button', onclick: () => { const n = corps.children.length; v.tout = true; remplir(); corps.children[n]?.querySelector('a')?.focus(); } });
+  const pied = h('div', { class: 'actions suite-sites' }, autres);
+  const recherche = h('input', { type: 'search', value: v.q, 'aria-label': tr('admin.find_a_site'), placeholder: tr('admin.site_or_owner'), oninput: () => { v.q = recherche.value; v.tout = false; remplir(); } });
+  function remplir() {
+    const q = sansAccent(v.q.trim()); const trouves = sites.filter((s) => !q || sansAccent(`${s.nom} ${s.proprietaire}`).includes(q));
+    puces.replaceChildren(...FILTRES_SITES.filter(([c, , f]) => c === 'all' || c === v.filtre || sites.some(f)).map(([c, l, f]) => h('button', { type: 'button', class: `puce${v.filtre === c ? ' active' : ''}`, 'aria-pressed': String(v.filtre === c),
+      onclick: () => { v.filtre = c; v.tout = false; remplir(); } }, l, h('span', { class: 'nombre' }, String(trouves.filter(f).length)))));
+    const liste = trouves.filter(FILTRES_SITES.find(([c]) => c === v.filtre)[2]); const montres = v.tout ? liste : liste.slice(0, LIGNES_SITES);
+    corps.replaceChildren(...(montres.length ? montres.map(ligne) : [h('tr', {}, h('td', { colspan: entetes.length, class: 'doux' }, tr('admin.no_matching_sites')))]));
+    compte.textContent = montres.length < liste.length ? tr('admin.x_sites_shown_out_of_x', montres.length, liste.length) : pluriel(liste.length, 'unit.site');
+    autres.textContent = tr('admin.show_the_others_x', liste.length - montres.length); pied.hidden = montres.length === liste.length;
+  }
+  remplir();
+  return h('div', {}, outils && puces, outils && h('div', { class: 'barre-filtres' }, recherche), outils && compte,
+    h('div', { class: `tableau${classe ? '' : ' nu'}` }, h('table', { class: `en-liste ${classe}` }, h('thead', {}, h('tr', {}, entetes.map((t) => h('th', { scope: 'col' }, t)))), corps)), pied);
+}
 async function pageApercu() {
   const [a, aAppliquer] = await Promise.all([api('GET', '/api/admin/overview'), etat.moi.role === 'super_admin' ? api('GET', '/api/admin/installation').then((x) => x.a_appliquer) : []]);
   const jaugeServeur = (titre, valeur, total, texte, teinte) => h('div', { class: 'jauge-serveur' }, h('p', {}, h('strong', {}, titre), h('span', { class: 'grand' }, `${pourcent(valeur, total)}${POUR_CENT}`)), crans(valeur / (total || 1), 20, teinte), h('p', { class: 'doux' }, texte));
-  const r = a.runtime; const recherche = h('input', { type: 'search', 'aria-label': tr('admin.find_a_site'), placeholder: tr('admin.find_a_site'), oninput: () => { const q = recherche.value.trim().toLowerCase(); for (const l of lignes) l.hidden = !!q && !l.dataset.texte.includes(q); } });
-  const lignes = a.liste_sites.map((x) => h('tr', { 'data-texte': `${x.nom} ${x.proprietaire}`.toLowerCase() }, h('th', { scope: 'row' }, h('a', { class: 'site-ligne', href: `#/site/${x.id}` }, h('span', { class: `pion teinte-${x.couleur}`, 'aria-hidden': 'true' }), x.nom)), h('td', { 'data-titre': tr('admin.owner') }, h('a', { href: `#/admin/users/${x.proprietaire_id}` }, x.proprietaire)),
-    h('td', {}, voyant(x)), h('td', { 'data-titre': tr('card.visits_7_days') }, nombre(x.visites, 0)), h('td', { 'data-titre': tr('admin.memory') }, x.memoire === null ? '—' : octets(x.memoire))));
+  const r = a.runtime;
+  const ligne = (x) => h('tr', {}, h('th', { scope: 'row' }, h('a', { class: 'site-ligne', href: `#/site/${x.id}` }, h('span', { class: `pion teinte-${x.couleur}`, 'aria-hidden': 'true' }), x.nom)), h('td', { 'data-titre': tr('admin.owner') }, h('a', { href: `#/admin/users/${x.proprietaire_id}` }, x.proprietaire)),
+    h('td', {}, voyant(x)), h('td', { 'data-titre': tr('card.visits_7_days') }, nombre(x.visites, 0)), h('td', { 'data-titre': tr('admin.memory') }, x.memoire === null ? '—' : octets(x.memoire)));
   const blocs = [h('h1', {}, tr('ui.administration')), a.alertes.length > 0 && listeAlertes(a.alertes), bandeauAppliquerTout(aAppliquer),
     r && h('div', { class: 'jauges-serveur' }, jaugeServeur(tr('admin.memory'), r.memoire, r.memoire_totale, tr('admin.x_used_out_of_x', octets(r.memoire), octets(r.memoire_totale)), 'orange'), jaugeServeur(tr('admin.processor'), r.cpu, 100, tr('admin.average_over_five_minutes'), 'bleu'), jaugeServeur(tr('admin.disk'), r.disque, r.disque_total, tr('admin.x_used_out_of_x', octets(r.disque), octets(r.disque_total)), 'vert')),
-    h('section', { class: 'carte' }, h('div', { class: 'titre-ligne' }, h('h2', {}, `${pluriel(a.liste_sites.length, 'unit.site')}, ${pluriel(a.utilisateurs.total, 'unit.user')}`), a.liste_sites.length > 6 && recherche),
-      a.liste_sites.length ? h('div', { class: 'tableau nu' }, h('table', { class: 'en-liste' }, h('thead', {}, h('tr', {}, [tr('ui.site'), tr('admin.owner'), tr('share.status'), tr('card.visits_7_days'), tr('admin.memory')].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, lignes))) : h('p', { class: 'doux' }, tr('space.no_sites')))];
+    h('section', { class: 'carte' }, h('div', { class: 'titre-ligne' }, h('h2', {}, `${pluriel(a.liste_sites.length, 'unit.site')}, ${pluriel(a.utilisateurs.total, 'unit.user')}`)),
+      listeDeSites('overview', a.liste_sites, [tr('ui.site'), tr('admin.owner'), tr('share.status'), tr('card.visits_7_days'), tr('admin.memory')], ligne))];
   blocs.push(h('h2', {}, tr('admin.spaces_close_to_their_limits')), a.a_surveiller.length
     ? h('ul', { class: 'liste-simple' }, a.a_surveiller.map((x) => h('li', {}, h('a', { href: `#/admin/users/${x.proprietaire_id}` }, x.proprietaire), DEUX_POINTS, x.raisons.join(', '))))
     : h('p', { class: 'doux' }, tr('admin.no_space_is_above_80_percent_of')));
@@ -2383,7 +2417,7 @@ const debit = (o) => (o < 1024 ? tr('ui.x_b', nombre(o, 0)) : octets(o));
 const duree = (a, b) => { const m = Math.max(1, Math.round((new Date(b) - new Date(a)) / 60000)); return m < 60 ? tr('ui.x_min', m) : m < 1440 ? tr('ui.x_h_x', Math.floor(m / 60), String(m % 60).padStart(2, '0')) : pluriel(Math.floor(m / 1440), 'unit.day'); };
 function listeAlertes(alertes) {
   return h('div', { class: 'bandeau suspension alertes', role: 'alert' }, h('ul', { class: 'liste-simple' }, alertes.map((a) => h('li', {}, h('strong', {}, a.titre), a.detail ? `${DEUX_POINTS}${a.detail}` : '', ' ',
-    h('span', { class: 'doux petit' }, tr('monitoring.for_x', duree(a.debut, Date.now()))), a.site_id && ' · ', a.site_id && h('a', { href: `#/site/${a.site_id}/${a.type === 'sauvegarde' ? 'backups' : 'logs'}` }, tr('monitoring.view'))))));
+    h('span', { class: 'doux petit' }, a.proprietaire && `${a.proprietaire} · `, tr('monitoring.for_x', duree(a.debut, Date.now()))), a.site_id && ' · ', a.site_id && h('a', { href: `#/site/${a.site_id}/${a.type === 'sauvegarde' ? 'backups' : 'logs'}` }, tr('monitoring.view'))))));
 }
 
 // Courbe d'une seule mesure : axe à partir de 0, limite en pointillé, lecture au survol ou au clavier, tableau des valeurs.
@@ -2446,6 +2480,19 @@ async function ongletActivite(d) {
     passees.length > 0 && h('section', { class: 'carte' }, h('h2', { class: 'sans-marge' }, tr('monitoring.recent_problems')), h('ul', { class: 'liste-simple' }, passees.map((x) => h('li', {}, tr('monitoring.x_on_x_for_x', x.titre, date(x.debut), duree(x.debut, x.fin)))))));
 }
 
+// Mini-courbe d'une ligne de tableau : 24 heures, une demi-heure par point. « plancher » : en dessous, l'échelle ne grossit plus,
+// sinon un site presque inactif paraîtrait agité.
+function miniCourbe(titre, points, format, plancher, barres) {
+  const ns = 'http://www.w3.org/2000/svg'; const L = 96; const H = 26; const pas = L / points.length; const vus = points.filter((v) => v !== null);
+  const haut = Math.max(plancher, ...vus); const y = (v) => H - 1 - (v / haut) * (H - 3);
+  const n = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+  const texte = tr('monitoring.x_over_24_h_highest_x', titre, format(Math.max(0, ...vus)));
+  const svg = n('svg', { viewBox: `0 0 ${L} ${H}`, width: L, height: H, class: `mini-courbe${barres ? ' en-barres' : ''}`, role: 'img', 'aria-label': texte });
+  const bulle = n('title', {}); bulle.textContent = texte; svg.append(bulle, n('line', { x1: 0, x2: L, y1: H - 0.5, y2: H - 0.5, class: 'mini-base' }));
+  if (barres) { points.forEach((v, i) => { if (v) svg.append(n('rect', { x: i * pas + 0.25, width: pas - 0.5, y: Math.min(y(v), H - 2.5), height: Math.max(1.5, H - 1 - y(v)) })); }); return svg; }
+  let trace = ''; points.forEach((v, i) => { if (v !== null) trace += `${i && points[i - 1] !== null && trace ? 'L' : 'M'}${(i * pas + pas / 2).toFixed(1)} ${y(v).toFixed(1)}${points[i + 1] == null && points[i - 1] == null ? 'h.1' : ''}`; });
+  svg.append(n('path', { d: trace })); return svg;
+}
 async function pageSupervision() {
   const a = await api('GET', `/api/admin/monitoring?period=${periodeCourbes}`);
   const part = (u, t) => tr('monitoring.x_of_x', octets(u), octets(t)); const r = a.runtime; const recent = r && Date.now() - new Date(r.le).getTime() < 900000;
@@ -2462,13 +2509,16 @@ async function pageSupervision() {
       recent && jauge(tr('monitoring.runtime_memory'), r.memoire, r.memoire_totale), recent && jauge(tr('monitoring.runtime_cpu'), r.cpu, 100, tr('monitoring.all_cores_combined')), r && jauge(tr('monitoring.runtime_disk'), r.disque, r.disque_total), jauge(tr('monitoring.core_disk'), a.core.disque, a.core.disque_total)),
     h('div', { class: 'titre-ligne separe-section' }, h('h2', { class: 'sans-marge' }, 'Runtime'), choixPeriode()),
     h('div', { class: 'pile' }, courbe({ ...commun, titre: tr('monitoring.memory'), valeur: (p) => p.memoire, format: octets }), courbe({ ...commun, titre: tr('monitoring.cpu'), valeur: (p) => p.cpu, format: enProcesseur, plancher: 1 })),
-    h('h2', {}, tr('monitoring.online_sites')), a.sites.length ? h('div', { class: 'tableau' }, h('table', {}, h('thead', {}, h('tr', {}, [tr('ui.site'), tr('admin.owner'), tr('monitoring.memory'), tr('monitoring.cpu'), tr('monitoring.traffic_over_24_h')].map((t) => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, a.sites.map((x) => h('tr', {}, h('td', {}, h('a', { href: `#/site/${x.id}/activity` }, x.nom)), h('td', {}, x.proprietaire), h('td', { class: 'nowrap' }, octets(x.memoire)), h('td', { class: 'nowrap' }, enProcesseur(x.cpu)), h('td', { class: 'nowrap' }, debit(x.trafic))))))) : h('p', { class: 'doux' }, tr('monitoring.no_measurements_yet')),
-    a.refus.length > 0 && h('h2', {}, tr('protection.refused_requests_24_h')), a.refus.length > 0 && h('div', { class: 'tableau' }, h('table', {}, h('thead', {}, h('tr', {}, [tr('ui.site'), tr('protection.refused'), tr('protection.main_address'), tr('protection.last_one')].map((t) => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, a.refus.map((x) => h('tr', {}, h('td', {}, h('a', { href: `#/site/${x.id}/settings` }, x.nom)), h('td', { class: 'nowrap' }, nombre(x.nombre, 0)), h('td', {}, x.adresse || '—'), h('td', { class: 'nowrap' }, date(x.dernier))))))),
+    h('h2', {}, tr('monitoring.all_sites')), h('p', { class: 'doux' }, tr('monitoring.a_dash_means_not_running')), listeDeSites('monitoring', a.sites, [tr('ui.site'), tr('admin.owner'), tr('share.status'), tr('monitoring.memory'), tr('monitoring.cpu'), tr('monitoring.traffic_over_24_h')],
+      (x) => h('tr', {}, h('th', { scope: 'row' }, h('a', { href: `#/site/${x.id}/activity` }, x.nom)), h('td', {}, h('a', { href: `#/admin/users/${x.proprietaire_id}` }, x.proprietaire)), h('td', {}, voyant(x)), [[tr('monitoring.memory'), x.memoire, octets], [tr('monitoring.cpu'), x.cpu, enProcesseur, 'cpu', 10], [tr('monitoring.traffic'), x.trafic, debit, 'trafic', 102400]].map(([t, v, f, serie, plancher]) => h('td', { class: 'nowrap', 'data-titre': t },
+        h('span', { class: 'mesure' }, h('span', { class: serie ? 'mesure-valeur' : '' }, v === null ? '—' : f(v)), serie && x.serie && miniCourbe(t, x.serie[serie], f, plancher, serie === 'trafic'))))), 'avec-mesures'),
+    a.refus.length > 0 && h('h2', {}, tr('protection.refused_requests_24_h')), a.refus.length > 0 && h('div', { class: 'tableau' }, h('table', {}, h('thead', {}, h('tr', {}, [tr('ui.site'), tr('admin.owner'), tr('protection.refused'), tr('protection.main_address'), tr('protection.last_one')].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, a.refus.map((x) => h('tr', {}, h('td', {}, h('a', { href: `#/site/${x.id}/settings` }, x.nom)), h('td', {}, x.proprietaire), h('td', { class: 'nowrap' }, nombre(x.nombre, 0)), h('td', {}, x.adresse || '—'), h('td', { class: 'nowrap' }, date(x.dernier))))))),
     a.passees.length > 0 && h('h2', {}, tr('monitoring.resolved_problems')), a.passees.length > 0 && h('div', { class: 'tableau' }, h('table', {}, h('thead', {}, h('tr', {}, [tr('monitoring.problem'), tr('admin.owner'), tr('monitoring.start'), tr('monitoring.duration')].map((t) => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, a.passees.map((x) => h('tr', {}, h('td', {}, x.titre), h('td', {}, x.proprietaire || '—'), h('td', { class: 'nowrap' }, date(x.debut)), h('td', { class: 'nowrap' }, duree(x.debut, x.fin))))))),
-    h('p', { class: 'doux petit' }, tr('monitoring.alerts_agent_missing_for_3_minutes_site'))];
+    h('details', { class: 'carte declencheurs' }, h('summary', {}, tr('monitoring.what_triggers_an_alert')), h('p', {}, tr('monitoring.how_alerts_reach_you')),
+      h('ul', {}, [tr('monitoring.trigger_site_stopped'), tr('monitoring.trigger_site_silent'), tr('monitoring.trigger_backup'), tr('monitoring.trigger_space_full'), tr('monitoring.trigger_too_many_requests'), tr('monitoring.trigger_agent'), tr('monitoring.trigger_machine_disk'), tr('monitoring.trigger_memory')].map((t) => h('li', {}, t))),
+      h('p', { class: 'doux' }, tr('monitoring.no_alert_when_stopped_on_purpose')))];
 }
 
 // Envoi d'e-mails : compte SMTP du super administrateur. Le mot de passe n'est jamais relu.
@@ -2719,7 +2769,7 @@ async function pageReglages() {
   const sauvegardes = h('section', { class: 'carte' }, h('h2', {}, tr('backup.backups')),
     h('p', { class: 'doux' }, tr('admin.x_backup_x_x_on_core_x', b.nombre, b.nombre > 1 ? 's' : '', octets(b.octets), octets(b.libre_octets), b.derniere_nuit ? new Date(`${b.derniere_nuit}T12:00`).toLocaleDateString(LANGUE.locale) : tr('admin.not_yet'))),
     b.echecs.length > 0 && h('div', { class: 'bandeau suspension', role: 'alert' }, h('p', {}, h('strong', {}, tr('admin.last_backup_failed')),
-      ...b.echecs.flatMap((x, i) => [i ? ' ; ' : '', h('a', { href: `#/site/${x.id}/backups` }, x.nom), ` (${x.message || tr('ui.error')})`]))),
+      ...b.echecs.flatMap((x, i) => [i ? ' ; ' : '', h('a', { href: `#/site/${x.id}/backups` }, x.nom), ` (${x.proprietaire}${DEUX_POINTS}${x.message || tr('ui.error')})`]))),
     formulaire(h('div', { class: 'grille-limites' },
       nombreUnite('sauv-heure', tr('admin.start_hour'), 'h', b.heure, 0, 23, tr('admin.time_zone_x_a_site_with_volumes', b.fuseau)),
       nombreUnite('sauv-max', tr('admin.maximum_size'), tr('ui.gb'), b.max_go, 1, 500, tr('admin.beyond_this_the_oldest_are_erased_the'))),

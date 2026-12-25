@@ -18,7 +18,8 @@ const periode = { type: 'object', properties: { period: { type: 'string', enum: 
 const ALERTE = 'a.id, a.type, a.site_id, a.titre, a.detail, a.debut, a.fin';
 
 export async function alertesEnCours(): Promise<unknown[]> {
-  const [l] = await db.query(`SELECT ${ALERTE} FROM alertes a WHERE a.fin IS NULL ORDER BY a.id DESC LIMIT 20`);
+  const [l] = await db.query(`SELECT ${ALERTE}, p.nom AS proprietaire FROM alertes a LEFT JOIN sites s ON s.id = a.site_id LEFT JOIN espaces e ON e.id = COALESCE(a.espace_id, s.espace_id)
+    LEFT JOIN utilisateurs p ON p.id = e.proprietaire_id WHERE a.fin IS NULL ORDER BY a.id DESC LIMIT 20`);
   return l as unknown[];
 }
 
@@ -56,10 +57,25 @@ export default async function routesSupervision(app: FastifyInstance) {
       LEFT JOIN utilisateurs p ON p.id = e.proprietaire_id WHERE a.fin IS NULL ORDER BY a.id DESC LIMIT 100`);
     const [passees] = await db.query(`SELECT ${ALERTE}, p.nom AS proprietaire FROM alertes a LEFT JOIN sites s ON s.id = a.site_id LEFT JOIN espaces e ON e.id = COALESCE(a.espace_id, s.espace_id)
       LEFT JOIN utilisateurs p ON p.id = e.proprietaire_id WHERE a.fin IS NOT NULL ORDER BY a.fin DESC LIMIT 20`);
+    // Tous les sites, de tous les espaces : ceux qui ne tournent pas (jamais publiés, arrêtés, suspendus) n'ont pas de mesure.
     const [sites] = await db.query(
-      `SELECT s.id, s.nom, p.nom AS proprietaire, d.memoire, d.cpu, j.trafic FROM sites s JOIN espaces e ON e.id = s.espace_id JOIN utilisateurs p ON p.id = e.proprietaire_id
-         JOIN (SELECT site_id, MAX(le) AS le, SUM(trafic) AS trafic FROM mesures_sites WHERE le > NOW() - INTERVAL 24 HOUR GROUP BY site_id) j ON j.site_id = s.id
-         JOIN mesures_sites d ON d.site_id = s.id AND d.le = j.le WHERE j.le > NOW() - INTERVAL 15 MINUTE ORDER BY d.memoire DESC LIMIT 200`);
+      `SELECT s.id, s.nom, s.statut, s.muet_depuis, s.suspendu_le IS NOT NULL OR e.statut = 'suspendu' AS suspendu, p.id AS proprietaire_id, p.nom AS proprietaire, d.memoire, d.cpu, j.trafic
+         FROM sites s JOIN espaces e ON e.id = s.espace_id JOIN utilisateurs p ON p.id = e.proprietaire_id
+         LEFT JOIN (SELECT site_id, MAX(le) AS le, SUM(trafic) AS trafic FROM mesures_sites WHERE le > NOW() - INTERVAL 24 HOUR GROUP BY site_id) j ON j.site_id = s.id
+         LEFT JOIN mesures_sites d ON d.site_id = s.id AND d.le = j.le AND j.le > NOW() - INTERVAL 15 MINUTE AND s.statut <> 'arrete'
+        ORDER BY d.memoire IS NULL, d.memoire DESC, s.nom`);
+    // Mini-courbes des 24 dernières heures : 48 demi-heures par site (null : aucune mesure, le site ne tournait pas).
+    const DEMI = 1800; const depuis = (Math.floor(Date.now() / 1000 / DEMI) - 47) * DEMI;
+    const [pts] = await db.query(
+      `SELECT site_id, FLOOR(UNIX_TIMESTAMP(le) / ${DEMI}) * ${DEMI} AS t, AVG(cpu) AS cpu, SUM(trafic) AS trafic FROM mesures_sites
+        WHERE le >= FROM_UNIXTIME(?) GROUP BY site_id, t`, [depuis]);
+    const series = new Map<number, { cpu: (number | null)[]; trafic: (number | null)[] }>();
+    for (const p of pts as { site_id: number; t: number; cpu: number; trafic: number }[]) {
+      const x = series.get(p.site_id) ?? { cpu: Array(48).fill(null), trafic: Array(48).fill(null) }; const i = (Number(p.t) - depuis) / DEMI;
+      if (i >= 0 && i < 48) { x.cpu[i] = Math.round(Number(p.cpu) * 10) / 10; x.trafic[i] = Math.round(Number(p.trafic)); }
+      series.set(p.site_id, x);
+    }
+    const nombre = (x: unknown) => (x === null ? null : Number(x));
     // Adresses reçues : celle de l'administrateur qui regarde, et la dernière vue par Traefik devant un site.
     const surSite = await derniereAdresse();
     const adresses = { hostrae: intermediaire(req.ip) === 'cloudflare' ? { type: 'cloudflare', adresse: req.ip } : null, sites: intermediaire(surSite) ? { type: intermediaire(surSite), adresse: surSite } : null };
@@ -67,7 +83,7 @@ export default async function routesSupervision(app: FastifyInstance) {
     return {
       agent: { present: agentPresent(), contact: dernierContact() }, runtime: await dernierRuntime(), core: await disqueCore(), ...courbe, domaine: config.domaineSites,
       adresses, protection: protectionEnPlace(), refus: await refusRecents(),
-      en_cours: enCours, passees, sites: (sites as Record<string, unknown>[]).map((x) => ({ ...x, memoire: Number(x.memoire), cpu: Number(x.cpu), trafic: Number(x.trafic) })), mail: { actif: (await reglageMail()).actif, erreur: (await reglageMail()).erreur }
+      en_cours: enCours, passees, sites: (sites as Record<string, unknown>[]).map((x) => ({ ...x, suspendu: !!x.suspendu, memoire: nombre(x.memoire), cpu: nombre(x.cpu), trafic: nombre(x.trafic), serie: series.get(Number(x.id)) ?? null })), mail: { actif: (await reglageMail()).actif, erreur: (await reglageMail()).erreur }
     };
   });
 
